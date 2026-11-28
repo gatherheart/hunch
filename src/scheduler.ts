@@ -73,7 +73,10 @@ export class Scheduler {
       if (k !== null && !ranks.has(k)) ranks.set(k, i + 1);
     });
     this.searches.push({ id: searchId, ranks });
-    if (this.searches.length > MAX_SEARCHES) this.searches.shift();
+    if (this.searches.length > MAX_SEARCHES) {
+      const old = this.searches.shift()!;
+      for (const r of old.ranks.values()) this.opened.delete(`${old.id}\u0000${r}`);
+    }
 
     this.predictor.recordSearch();
     const preds = this.predictor.predict(msg.urls);
@@ -84,6 +87,7 @@ export class Scheduler {
       if (key === null) continue;
       const existing = this.entries.get(key);
       if (existing && (!existing.result || this.fresh(existing))) continue;
+      if (existing) this.evict(existing);
       this.startPrefetch(key, p.url, p.rank, searchId);
     }
     return searchId;
@@ -107,9 +111,9 @@ export class Scheduler {
       const r = await this.fetchFn(entry.url, { speculative, signal: entry.controller.signal });
       entry.finishedAt = this.now();
       entry.lastResult = r;
-      this.predictor.recordFetchTime(entry.host, r.ms);
+      try { this.predictor.recordFetchTime(entry.host, r.ms); } catch { /* ignore */ }
       if (speculative) {
-        this.emit({ type: 'prefetch_done', searchId: entry.searchId, url: entry.url, host: entry.host, rank: entry.rank, ms: r.ms, bytes: r.bytes });
+        this.emit({ type: 'prefetch_done', searchId: entry.searchId, url: entry.url, host: entry.host, rank: entry.rank, ms: r.ms, bytes: r.bytes, status: r.status });
       }
       if (!cacheable(r)) {
         this.drop(entry);
@@ -121,6 +125,9 @@ export class Scheduler {
       return r;
     } catch (err) {
       entry.error = err;
+      if (speculative) {
+        this.emit({ type: 'prefetch_done', searchId: entry.searchId, url: entry.url, host: entry.host, rank: entry.rank, ms: this.now() - entry.startedAt });
+      }
       this.drop(entry);
       return null;
     }
@@ -146,48 +153,62 @@ export class Scheduler {
   async fetchForClaude(url: string): Promise<Outcome> {
     const key = normalizeUrl(url) ?? url;
     const attr = this.attribute(key);
-    const entry = this.entries.get(key);
-    const rank = attr?.rank ?? entry?.rank ?? null;
-    const searchId = attr?.searchId ?? entry?.searchId;
     const host = hostOf(url);
+    let rank = attr?.rank ?? null;
+    let searchId = attr?.searchId;
 
-    if (rank !== null && searchId !== undefined) {
-      const ok = `${searchId}\u0000${rank}`;
-      if (!this.opened.has(ok)) {
-        this.opened.add(ok);
-        this.predictor.recordOpen(rank);
+    for (;;) {
+      const entry = this.entries.get(key);
+      if (entry && rank === null) { rank = entry.rank; searchId = entry.searchId; }
+      this.recordOpen(searchId, rank);
+
+      if (entry && entry.result && this.fresh(entry)) {
+        entry.claimed = true;
+        const result = entry.result;
+        return this.finish('hit', { result, kind: 'hit', savedMs: result.ms, rank }, searchId, url, host);
       }
-    }
 
-    if (entry && entry.result && this.fresh(entry)) {
-      entry.claimed = true;
-      const result = entry.result;
-      return this.finish('hit', { result, kind: 'hit', savedMs: result.ms, rank }, searchId, url, host);
-    }
+      if (entry && !entry.result) {
+        // In flight (prefetch or another real fetch): join it.
+        entry.claimed = true;
+        entry.preemptible = false;
+        const savedMs = this.now() - entry.startedAt;
+        const result = await entry.done;
+        if (result) return this.finish('join', { result, kind: 'join', savedMs, rank }, searchId, url, host);
+        continue; // failed: re-read entries, maybe join a newer fetch
+      }
 
-    if (entry && !entry.result) {
-      entry.claimed = true;
-      entry.preemptible = false;
-      const savedMs = this.now() - entry.startedAt;
-      const result = await entry.done;
-      if (result) return this.finish('join', { result, kind: 'join', savedMs, rank }, searchId, url, host);
-    }
+      if (entry) this.evict(entry); // stale
 
-    // Miss: a real fetch.
-    const controller = new AbortController();
-    const real: Entry = {
-      key, url, host, rank, searchId, speculative: false, startedAt: this.now(),
-      claimed: true, preemptible: false, controller, done: Promise.resolve(null),
-    };
-    real.done = this.run(real, false);
-    const result = await real.done;
-    if (!result) {
-      // A 5xx/429 result is returned uncached; a thrown error propagates.
+      // Miss: register a real fetch before awaiting so others join it.
+      const real: Entry = {
+        key, url, host, rank, searchId, speculative: false, startedAt: this.now(),
+        claimed: true, preemptible: false, controller: new AbortController(), done: Promise.resolve(null),
+      };
+      this.entries.set(key, real);
+      real.done = this.run(real, false);
+      const result = await real.done;
+      if (result) return this.finish('miss', { result, kind: 'miss', savedMs: 0, rank }, searchId, url, host);
       if (real.error !== undefined) throw real.error;
+      // 5xx/429: returned but not cached.
       return this.finish('miss', { result: real.lastResult!, kind: 'miss', savedMs: 0, rank }, searchId, url, host);
     }
-    this.entries.set(key, real);
-    return this.finish('miss', { result, kind: 'miss', savedMs: 0, rank }, searchId, url, host);
+  }
+
+  private recordOpen(searchId: string | undefined, rank: number | null): void {
+    if (rank === null || searchId === undefined) return;
+    const k = `${searchId}\u0000${rank}`;
+    if (this.opened.has(k)) return;
+    this.opened.add(k);
+    this.predictor.recordOpen(rank);
+  }
+
+  // Removes an entry; logs discard if a prefetch was never claimed.
+  private evict(e: Entry): void {
+    this.drop(e);
+    if (e.speculative && !e.claimed && e.result) {
+      this.emit({ type: 'discard', searchId: e.searchId, url: e.url, host: e.host, rank: e.rank });
+    }
   }
 
   private finish(type: 'hit' | 'join' | 'miss', o: Outcome, searchId: string | undefined, url: string, host: string): Outcome {
@@ -202,15 +223,8 @@ export class Scheduler {
   }
 
   sweep(): void {
-    const seen = new Set<Entry>();
-    for (const [k, e] of this.entries) {
-      if (!e.result || this.fresh(e)) continue;
-      this.entries.delete(k);
-      if (seen.has(e)) continue;
-      seen.add(e);
-      if (e.speculative && !e.claimed) {
-        this.emit({ type: 'discard', searchId: e.searchId, url: e.url, host: e.host, rank: e.rank });
-      }
-    }
+    const stale = new Set<Entry>();
+    for (const e of this.entries.values()) if (e.result && !this.fresh(e)) stale.add(e);
+    for (const e of stale) this.evict(e);
   }
 }

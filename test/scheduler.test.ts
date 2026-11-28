@@ -179,3 +179,60 @@ test('miss overhead under 50 ms', async () => {
   await real.fetchForClaude('https://q.com/');
   expect(Date.now() - start).toBeLessThan(50);
 });
+
+test('concurrent misses share one fetch', async () => {
+  const p1 = s.fetchForClaude('https://z.com/');
+  const p2 = s.fetchForClaude('https://z.com/');
+  expect(calls).toHaveLength(1);
+  finish('https://z.com/');
+  const [o1, o2] = await Promise.all([p1, p2]);
+  expect([o1.kind, o2.kind]).toEqual(['miss', 'join']);
+});
+
+test('two joiners on a failed prefetch trigger one real fetch', async () => {
+  s.onSearch(msg(A4));
+  const p1 = s.fetchForClaude('https://b.com/');
+  const p2 = s.fetchForClaude('https://b.com/');
+  calls.find(c => c.url === 'https://b.com/')!.reject(new Error('boom'));
+  await flush();
+  expect(calls.filter(c => c.url === 'https://b.com/')).toHaveLength(2);
+  finish('https://b.com/');
+  const [o1, o2] = await Promise.all([p1, p2]);
+  expect([o1.kind, o2.kind].sort()).toEqual(['join', 'miss']);
+});
+
+test('real fetch does not clobber a newer prefetch', async () => {
+  const p = s.fetchForClaude('https://a.com/');
+  s.onSearch(msg(A4)); // a.com already in flight: no second fetch
+  expect(calls.filter(c => c.url === 'https://a.com/')).toHaveLength(1);
+  finish('https://a.com/');
+  await p;
+  expect(s.peek('https://a.com/')).not.toBeNull();
+});
+
+test('stale unclaimed prefetch replaced by a new search is discarded', async () => {
+  s.onSearch(msg(A4));
+  finish('https://c.com/');
+  await flush();
+  t += 600_001;
+  s.onSearch(msg(A4));
+  expect(has('discard', 'https://c.com/')).toBe(true);
+});
+
+test('predictor error does not drop a good result', async () => {
+  vi.spyOn(predictor, 'recordFetchTime').mockImplementation(() => { throw new Error('x'); });
+  s.onSearch(msg(A4));
+  finish('https://a.com/');
+  await flush();
+  expect(s.peek('https://a.com/')).not.toBeNull();
+});
+
+test('failed prefetch logs prefetch_done with ms and no bytes', async () => {
+  s.onSearch(msg(A4));
+  t += 50;
+  calls.find(c => c.url === 'https://a.com/')!.reject(new Error('boom'));
+  await flush();
+  const e = events.find(x => x.type === 'prefetch_done' && x.url === 'https://a.com/')!;
+  expect(e.ms).toBe(50);
+  expect(e.bytes).toBeUndefined();
+});
