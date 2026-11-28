@@ -17,6 +17,12 @@ test('flattens in order, dedupes, skips text', () => {
     { content: [{ url: 'https://b.com/' }] }] })).toEqual({ query: 'q', urls: ['https://a.com/1', 'https://b.com/'] });
 });
 
+test('sends original urls; normalizes only to dedupe', () => {
+  expect(extractSearch({ query: 'q', results: [{ content: [
+    { url: 'https://a.com/docs/?b=1&a=2' }, { url: 'https://a.com/docs?a=2&b=1&utm_source=x' }, { url: 'https://b.com/x/' }] }] }))
+    .toEqual({ query: 'q', urls: ['https://a.com/docs/?b=1&a=2', 'https://b.com/x/'] });
+});
+
 test('accepts a JSON string', () => {
   const s = JSON.stringify({ query: 'q', results: [{ content: [{ url: 'https://a.com/' }] }] });
   expect(extractSearch(s)).toEqual({ query: 'q', urls: ['https://a.com/'] });

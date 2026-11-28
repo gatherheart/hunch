@@ -308,7 +308,7 @@ export class Scheduler {
   private evict(e: Entry): void {
     this.drop(e);
     if (e.speculative && !e.claimed && e.result) {
-      this.emit({ type: 'discard', searchId: e.searchId, url: e.url, host: e.host, rank: e.rank });
+      this.emit({ type: 'discard', searchId: e.searchId, url: e.url, host: e.host, rank: e.rank, bytes: e.result.bytes });
     }
   }
 

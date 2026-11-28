@@ -53,13 +53,14 @@ export function isPublicAddress(ip: string): boolean {
     if (!g) return false;
     if (g.every((x) => x === 0)) return false; // ::
     if (g.slice(0, 7).every((x) => x === 0) && g[7] === 1) return false; // ::1
-    // Embedded v4: mapped, SIIT (::ffff:0:0/96), compatible (::/96), NAT64
+    // Embedded v4 (last 32 bits): mapped, SIIT (::ffff:0:0/96), compatible (::/96), NAT64, local NAT64
     const zero = (from: number, to: number) => g.slice(from, to).every((x) => x === 0);
     const mapped = zero(0, 5) && g[5] === 0xffff;
     const siit = zero(0, 4) && g[4] === 0xffff && g[5] === 0;
     const compat = zero(0, 6);
     const nat64 = g[0] === 0x64 && g[1] === 0xff9b && zero(2, 6);
-    if (mapped || siit || compat || nat64) return !v4Private(g[6] >> 8, g[6] & 255, g[7] >> 8);
+    const nat64Local = g[0] === 0x64 && g[1] === 0xff9b && g[2] === 1; // 64:ff9b:1::/48
+    if (mapped || siit || compat || nat64 || nat64Local) return !v4Private(g[6] >> 8, g[6] & 255, g[7] >> 8);
     if ((g[0] & 0xfe00) === 0xfc00) return false; // fc00::/7
     if ((g[0] & 0xffc0) === 0xfe80) return false; // fe80::/10
     if ((g[0] & 0xff00) === 0xff00) return false; // ff00::/8

@@ -4,6 +4,7 @@ const isObj = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === 'object' && !Array.isArray(v);
 
 // Flattens results[].content[].url in order; skips text entries; dedupes.
+// Sends the original URL; the normalized form is only for dedupe.
 export function extractSearch(toolResponse: unknown): { query: string; urls: string[] } | null {
   let r = toolResponse;
   if (typeof r === 'string') {
@@ -17,7 +18,7 @@ export function extractSearch(toolResponse: unknown): { query: string; urls: str
     for (const item of entry.content) {
       if (!isObj(item) || typeof item.url !== 'string') continue;
       const n = normalizeUrl(item.url);
-      if (n && !seen.has(n)) { seen.add(n); urls.push(n); }
+      if (n && !seen.has(n)) { seen.add(n); urls.push(item.url); }
     }
   }
   if (urls.length === 0) return null;

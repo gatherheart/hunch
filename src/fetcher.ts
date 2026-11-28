@@ -1,6 +1,7 @@
 import { fetch } from 'undici';
 import { htmlToMarkdown } from './extract.js';
-import { assertHopAllowed, guardedDispatcher } from './netguard.js';
+import { isIP } from 'node:net';
+import { assertHopAllowed, guardedDispatcher, isPublicAddress } from './netguard.js';
 
 export interface FetchResult {
   requestedUrl: string;
@@ -35,14 +36,45 @@ function unwrap(err: unknown): unknown {
   return err;
 }
 
+// 'check': every hop must be public. Real fetches that start private stay free.
+export function redirectPolicy(firstHopPublic: boolean, guard: boolean): 'check' | 'free' {
+  return guard || firstHopPublic ? 'check' : 'free';
+}
+
+async function isPublicHost(url: URL, signal: AbortSignal): Promise<boolean> {
+  const host = url.hostname.replace(/^\[|\]$/g, '');
+  if (isIP(host)) return isPublicAddress(host);
+  try { await assertHopAllowed(url, signal); return true; } catch { return false; }
+}
+
+const HTML_TYPES = new Set(['text/html', 'application/xhtml+xml']);
+
+function decoderFor(label: string | undefined): TextDecoder {
+  try { return new TextDecoder(label?.trim() || 'utf-8'); } catch { return new TextDecoder('utf-8'); }
+}
+
+// Charset from Content-Type, else <meta> in the first 2 KB of HTML, else UTF-8.
+export function decodeBody(buf: Uint8Array, contentTypeHeader: string, isHtml: boolean): string {
+  let label = /;\s*charset\s*=\s*"?([^";\s]+)/i.exec(contentTypeHeader)?.[1];
+  if (!label && isHtml) {
+    const head = new TextDecoder('ascii').decode(buf.subarray(0, 2048));
+    label = /<meta[^>]*?charset\s*=\s*["']?\s*([\w.:-]+)/i.exec(head)?.[1];
+  }
+  return decoderFor(label).decode(buf);
+}
+
 export async function fetchPage(url: string, opts: FetchOptions): Promise<FetchResult> {
   const start = Date.now();
   const signals = [AbortSignal.timeout(opts.timeoutMs)];
   if (opts.signal) signals.push(opts.signal);
   const signal = AbortSignal.any(signals);
-  const dispatcher = opts.guard ? guardedDispatcher() : undefined;
+  let dispatcher: ReturnType<typeof guardedDispatcher> | undefined;
   try {
     let current = new URL(url);
+    const web = current.protocol === 'http:' || current.protocol === 'https:';
+    const firstPublic = !opts.guard && web && await isPublicHost(current, signal);
+    const policy = redirectPolicy(firstPublic, opts.guard);
+    if (policy === 'check') dispatcher = guardedDispatcher();
     for (let redirects = 0; ; redirects++) {
       if (current.protocol !== 'http:' && current.protocol !== 'https:') throw new Error(`unsupported protocol: ${current.protocol}`);
       if (current.username || current.password) {
@@ -50,7 +82,8 @@ export async function fetchPage(url: string, opts: FetchOptions): Promise<FetchR
         current.username = '';
         current.password = '';
       }
-      if (opts.guard) await assertHopAllowed(current, signal);
+      // The first hop of a real fetch was checked above.
+      if (policy === 'check' && (opts.guard || redirects > 0)) await assertHopAllowed(current, signal);
       const res = await fetch(current, { redirect: 'manual', signal, dispatcher, headers: HEADERS });
       const loc = res.headers.get('location');
       if (res.status >= 300 && res.status < 400 && loc) {
@@ -59,9 +92,10 @@ export async function fetchPage(url: string, opts: FetchOptions): Promise<FetchR
         current = new URL(loc, current);
         continue;
       }
-      const contentType = (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+      const rawType = res.headers.get('content-type') ?? '';
+      const contentType = rawType.split(';')[0].trim().toLowerCase();
       const shown = contentType || '(none)';
-      const isHtml = contentType === 'text/html';
+      const isHtml = HTML_TYPES.has(contentType);
       if (!isHtml && !contentType.startsWith('text/') && contentType !== 'application/json' && contentType !== 'application/xml') {
         await res.body?.cancel();
         throw new Error(`unsupported content type: ${shown}`);
@@ -87,7 +121,7 @@ export async function fetchPage(url: string, opts: FetchOptions): Promise<FetchR
           bytes += value.length;
         }
       }
-      const text = new TextDecoder('utf-8').decode(Buffer.concat(chunks));
+      const text = decodeBody(Buffer.concat(chunks), rawType, isHtml);
       const finalUrl = current.href;
       return {
         requestedUrl: url,

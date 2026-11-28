@@ -133,6 +133,7 @@ test('sweep discards unclaimed', async () => {
   t += 600_001;
   s.sweep();
   expect(has('discard', 'https://c.com/')).toBe(true);
+  expect(events.find(e => e.type === 'discard')!.bytes).toBe(10);
   expect(has('discard', 'https://a.com/')).toBe(false);
   expect(s.peek('https://c.com/')).toBeNull();
 });
