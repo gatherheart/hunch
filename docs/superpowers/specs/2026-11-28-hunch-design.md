@@ -7,59 +7,67 @@
 
 ## 1. Intent
 
-`hunch` brings PASTE's core idea to Claude Code for web research. It predicts which pages Claude will open after a search, fetches them in the background while Claude is still thinking, and returns the page instantly when Claude asks for it.
+`hunch` brings PASTE's core idea to Claude Code for web research. When Claude runs a web search, `hunch` predicts which result pages Claude will open next. It fetches them in the background while Claude is still thinking, and returns the page instantly when Claude asks for it.
 
 Two goals:
 
 1. **Faster web research** in real Claude Code sessions.
 2. **Show the idea to the team.** A live view of hits, misses, and seconds saved, using the paper's canonical *search → fetch* pattern.
 
-The plugin will be **published on GitHub** for anyone to install.
+The plugin will be **published on GitHub** for anyone to install. It needs **no API key and adds no cost**: searches still go through Claude Code's built-in WebSearch.
 
 ## 2. Goals, non-goals, anti-goals
 
 **Goals**
-- MCP tools `web_search` and `web_fetch` that can replace Claude Code's built-in WebSearch/WebFetch, **only when the user opts in**.
-- When `web_search` returns, speculatively fetch the top-k result URLs in the background.
+- An MCP tool `web_fetch` that replaces Claude Code's built-in WebFetch, **only when the user opts in**.
+- An after-tool hook on the built-in **WebSearch**. It reads the ranked result URLs and starts background fetches of the top-k.
 - Serve a matching `web_fetch` from the cache. If the fetch is still running, wait for it instead of starting a duplicate.
-- Learn from the plugin's own call history (which result ranks Claude actually opens) and adapt k.
+- Learn from the plugin's own history (which result ranks Claude actually opens) and adapt k.
 - Show stats in a local dashboard and through a slash command.
 
 **Non-goals (v1)**
+- Running our own searches, search providers, or API keys. These could come back later as an option.
+- Replacing the built-in WebSearch.
 - Speculating Bash, Gradle, or any other local tool.
-- A proxy in front of the Anthropic API, or any use of the user's claude.ai login.
+- A proxy in front of the Anthropic API, or any use of the user's login credentials.
 - Jira/Confluence or other MCP wrappers.
-- Speculating searches themselves. Queries are free text and rarely match exactly.
 - The paper's LLM-side co-scheduler.
 - Reproducing the paper's benchmarks.
 
 **Anti-goals (failure even if it "works")**
-- Replacing the built-in tools in a project where the user didn't opt in.
+- Replacing the built-in WebFetch, or prefetching anything, in a project where the user didn't opt in.
 - Serving a cached page for a URL other than the one Claude asked for, or one older than the freshness window.
 - Speculative fetches to private or internal network addresses. These are a security risk on corporate networks.
 - Speculative work slowing down real calls.
-- Breaking a session when the plugin is misconfigured. For example, a missing API key must produce a clear error, not a hang.
+- The hook slowing down or breaking a session. It must return fast and fail silently.
 
 ## 3. Constraints and facts
 
-- Built-in WebSearch runs on Anthropic's servers and cannot be served from a local cache. Built-in WebFetch is local but cannot be intercepted by a plugin. So `hunch` provides its own tools, and opting in denies the built-ins.
-- To search before Claude asks, `hunch` must call a search service itself. It uses API keys that each user supplies. It never borrows a claude.ai login.
-- Claude Code starts a separate MCP server process for each session, so several sessions can run at once.
+- The built-in WebSearch runs on Anthropic's servers. Its result reaches Claude Code in a structured form, as seen in a real transcript:
+  ```json
+  {"query": "…", "results": [{"tool_use_id": "srvtoolu_…", "content": [{"title": "…", "url": "https://…"}, …]}]}
+  ```
+  `results` may also contain plain text entries, which are ignored.
+- A plugin cannot intercept the built-in WebFetch, so `hunch` provides its own `web_fetch`, and opting in denies the built-in one.
+- Claude Code starts a separate MCP server process for each session, and several sessions can run at once. Hooks run as short-lived processes that receive the session ID.
 - The build must be cross-platform (macOS, Linux, Windows) for GitHub users.
-- The npm name `hunch` is taken by an unrelated package. Claude plugins install from GitHub, so this only matters if we also publish to npm. In that case we'd use `claude-hunch`, which is free.
+- The npm name `hunch` is taken by an unrelated package. This only matters if we also publish to npm; in that case we'd use `claude-hunch`, which is free.
 
 **Assumptions to verify first:**
-1. Permission deny rules in project settings (`.claude/settings.local.json`) reliably block built-in `WebSearch`/`WebFetch`.
-2. Claude Code picks up tool-list changes from an MCP server (`tools/list_changed`) without a restart. If not, enabling or disabling `hunch` requires a session restart, and the docs must say so.
-3. Anthropic's server-side web search tool works with a plain API key. The Anthropic Console organization may need web search enabled by an admin; the setup docs must cover this.
+1. The after-tool hook (`PostToolUse`) for `WebSearch` receives the result in the structure shown above (as `tool_response`).
+2. The MCP server can learn its own session ID, so the hook can reach the right server. For example, Claude Code may pass `CLAUDE_CODE_SESSION_ID` in the server's environment. If it can't, the fallback is a cache shared across sessions and keyed by URL (§5.4).
+3. Permission deny rules in project settings (`.claude/settings.local.json`) reliably block the built-in `WebFetch`.
+4. Claude Code picks up tool-list changes from an MCP server (`tools/list_changed`) without a restart. If not, enabling or disabling `hunch` requires a session restart, and the docs must say so.
+
+**Risk:** the built-in WebSearch result format is not a documented contract and may change in a future Claude Code version. The hook parses it defensively. If parsing fails, `hunch` simply doesn't prefetch, and `web_fetch` still works normally.
 
 ## 4. Approaches considered
 
 | Approach | Summary | Trade-off |
 |---|---|---|
-| **A. MCP server only (chosen)** | One MCP server owns search, fetch, speculation, cache, learning, and stats. | Easiest to install from GitHub. It sees every search and fetch call itself. No launcher, no proxy, no hooks. |
-| B. Proxy + MCP + Bash hook | The earlier design: a proxy watches API traffic, and hooks serve Gradle results. | Dropped. Gradle is out of scope. The proxy mainly existed to borrow the claude.ai login, which isn't acceptable for a public plugin. |
-| C. Hooks only | Hooks predict and serve. | Can't serve web results. Built-in WebSearch runs remotely, and hooks can't return a cached fetch. |
+| **A. MCP `web_fetch` + after-tool hook on built-in WebSearch (chosen)** | Built-in search stays. A hook sees the results and triggers prefetches. `hunch` serves fetches. | No key, no extra cost, search quality unchanged, easy install. Depends on the built-in result format (see Risk). |
+| B. MCP server with its own search providers | `hunch` runs searches via an Anthropic, Brave, or Tavily key. | Dropped. Every user needs a key and pays per search, and search quality changes. |
+| C. Proxy + MCP + Bash hook | The earliest design, with Gradle speculation. | Dropped. Gradle is out of scope, and the proxy mainly existed to borrow the login, which isn't acceptable for a public plugin. |
 
 ## 5. Design
 
@@ -69,8 +77,8 @@ Everything ships in one plugin repo:
 
 | Part | Role |
 |---|---|
-| **MCP server** (`hunch`, stdio) | Tools `web_search` and `web_fetch`. Holds the speculation scheduler and fetch cache for its session. Writes events to the shared history. |
-| **Search providers** | Pluggable interface. Implementations: `anthropic` (default), `brave`, `tavily`. |
+| **MCP server** (`hunch`, stdio) | Tool `web_fetch`. Holds the speculation scheduler and fetch cache for its session. Listens on a local channel for prefetch requests from the hook. Writes events to the shared history. |
+| **WebSearch hook** (`PostToolUse`, matcher `WebSearch`) | Extracts the ranked URLs and sends them to the session's MCP server. |
 | **Shared history** | `~/.hunch/`: event log plus the learned rank statistics used by every session. |
 | **Dashboard** | Local web page (localhost only) reading the shared history. |
 | **Slash commands** | `/hunch:enable`, `/hunch:disable`, `/hunch:stats`. |
@@ -78,45 +86,40 @@ Everything ships in one plugin repo:
 
 ### 5.2 Opt-in
 
-- By default the MCP server exposes **no tools**, and the built-ins stay in use.
+- By default the MCP server exposes **no tools**, and the hook does nothing (the project is not enabled).
 - `/hunch:enable` turns `hunch` on for the current project:
   - writes `{"enabled": true}` to the project's `.hunch.json`;
-  - adds deny rules for `WebSearch` and `WebFetch` to `.claude/settings.local.json`.
-- The server then exposes its tools (via `tools/list_changed`, or after a restart; see assumption 2).
+  - adds a deny rule for the built-in `WebFetch` to `.claude/settings.local.json`.
+- The server then exposes `web_fetch` (via `tools/list_changed`, or after a restart; see assumption 4).
 - `/hunch:disable` reverses both changes, touching only the entries `hunch` added.
 - A global opt-in (`~/.hunch/config.json`) exists for users who want it everywhere. It's off by default.
 
-### 5.3 Tools
-
-**`web_search(query, max_results = 8)`**
-- Returns a ranked list of `{rank, title, url, snippet?}`.
-- The `anthropic` provider also returns a short summary text when available.
-- Results are recorded as a *search event* with the ranked URLs.
-- Speculation is triggered immediately after the results are returned to Claude.
+### 5.3 The `web_fetch` tool
 
 **`web_fetch(url, offset = 0, max_chars = <default>)`**
 - Returns the main page content as Markdown (readability-style extraction, then HTML → Markdown).
-- Long pages come back in chunks (`offset` / `max_chars`) with a note on how to get the next chunk. This keeps context use under control, since we return content rather than a model-written summary.
+- Long pages come back in chunks (`offset` / `max_chars`) with a note on how to get the next chunk. This keeps context use under control, since we return content rather than the model-written summary the built-in WebFetch gives.
 - Each result carries a small trailer line:
   - `[hunch] prefetched — saved 2.4s`, or
   - `[hunch] joined in-flight prefetch — saved 1.1s`.
   This makes hits visible in the demo.
+- Accepts an optional `prompt` argument for compatibility with how Claude calls the built-in WebFetch. In v1 it is ignored; the full content is returned.
 
-### 5.4 Search providers
+### 5.4 Hook → server channel
 
-| Provider | Credential (env var) | Notes |
-|---|---|---|
-| `anthropic` (default) | `HUNCH_ANTHROPIC_API_KEY`, falling back to `ANTHROPIC_API_KEY` | Messages API with the server-side web search tool, using a small, cheap model (Haiku class). URLs and titles come from the search result blocks. Each search costs a search fee plus tokens on the user's own key. |
-| `brave` | `BRAVE_API_KEY` | Brave Search API. |
-| `tavily` | `TAVILY_API_KEY` | Tavily Search API. |
+1. The hook receives `session_id`, `cwd`, and `tool_response`.
+2. If the project is not enabled, it exits immediately.
+3. It flattens the `content` arrays in `results`, in order, into a ranked URL list (rank = position) and de-duplicates it.
+4. It sends `{session_id, query, ranked_urls}` to the session's MCP server over a local channel: a Unix socket at `~/.hunch/run/<session_id>.sock`, or a named pipe on Windows.
+5. The hook has a short timeout (~300 ms), prints nothing, and always exits 0. On any failure it gives up silently.
 
-The provider is chosen in config. If no credential is set, `web_search` returns a clear error saying which variable to set.
+**Fallback if the server can't learn its session ID (assumption 2):** the hook spawns a detached prefetch worker that writes into a cache shared across sessions in `~/.hunch/cache/`, keyed by normalized URL, with lock files marking in-flight fetches. `web_fetch` checks that cache. The rest of the design is unchanged.
 
 ### 5.5 Speculation (mapping to PASTE)
 
 | PASTE concept | In `hunch` |
 |---|---|
-| Pattern | `web_search(ok) → web_fetch(result_index(i))` for the top-k ranks |
+| Pattern | `WebSearch(ok) → web_fetch(result_index(i))` for the top-k ranks |
 | Fallback pattern | `web_fetch(error)` on rank i → prefetch the next not-yet-fetched rank |
 | Admission | Read-only tool; public http(s) URL; within budget |
 | Promotion | Claude's `web_fetch` joins an in-flight prefetch |
@@ -124,7 +127,7 @@ The provider is chosen in config. If no credential is set, `web_search` returns 
 | Confidence | Learned per-rank open probability (§5.6) |
 
 **Rules**
-- **Trigger:** right after `web_search` returns. This is the start of Claude's next thinking turn: act while thinking.
+- **Trigger:** right after the built-in WebSearch returns, via the hook. This is the start of Claude's next thinking turn: act while thinking.
 - **Candidates:** ranks 1..k from that search, skipping URLs already cached or in flight.
 - **Admission:**
   - http/https only;
@@ -132,7 +135,7 @@ The provider is chosen in config. If no credential is set, `web_search` returns 
   - size cap (default 2 MB) and timeout (default 15 s);
   - concurrency cap (default 4 per session) and per-host cap (default 2).
 - **Priority:** real `web_fetch` calls always go first. If the concurrency cap is reached, a real call preempts the lowest-ranked prefetch.
-- **Cache:** per session, in memory. Entries are keyed by normalized URL and also stored under the final URL after redirects. Freshness window defaults to 10 minutes.
+- **Cache:** per session, in memory (or the shared disk cache in the fallback). Entries are keyed by normalized URL and also stored under the final URL after redirects. Freshness window defaults to 10 minutes.
 - **URL normalization:**
   - lowercase scheme and host;
   - drop the fragment and the default port;
@@ -166,14 +169,13 @@ The provider is chosen in config. If no credential is set, `web_search` returns 
 
 `~/.hunch/config.json` (global), merged with `<project>/.hunch.json` (project). Covers:
 - enabled;
-- provider;
 - k bounds and coverage target;
 - caps, timeouts, and freshness window;
 - dashboard port.
 
 ### 5.9 Technology (builder's defaults, stated as calls)
 
-- TypeScript on Node 20+.
+- TypeScript on Node 20+, for both the MCP server and the hook.
 - The official MCP TypeScript SDK.
 - A readability-style extractor plus an HTML → Markdown converter.
 - No native dependencies, for easy cross-platform installation.
@@ -183,14 +185,17 @@ The provider is chosen in config. If no credential is set, `web_search` returns 
 - **Correctness:** a served page always comes from fetching the same normalized URL within the freshness window. Tests cover normalization, redirects, expiry, and joining in-flight fetches.
 - **Speed:** in research sessions, the dashboard shows a meaningful share of fetches served as hits or joins, with seconds saved.
 - **Demo:** a live session where search → fetch shows near-instant fetches with `[hunch]` trailers, and the dashboard updates.
-- **Safety:** no speculative fetch ever reaches a private address (tested, including via redirect). Opt-in is respected per project. A missing key gives a clear error.
-- **Install:** a fresh user on macOS, Linux, or Windows can install from the GitHub marketplace, set one env var, run `/hunch:enable`, and use it.
+- **Safety:**
+  - no speculative fetch ever reaches a private address (tested, including via redirect);
+  - opt-in is respected per project;
+  - a malformed or unexpected WebSearch result never breaks the session.
+- **Install:** a fresh user on macOS, Linux, or Windows can install from the GitHub marketplace, run `/hunch:enable`, and use it. No key or env var is needed.
 
 ## 7. Left to the builder
 
 - Exact defaults for caps, timeouts, chunk size, and port.
 - Extraction and conversion libraries.
-- Event schema details and log rotation.
+- Local channel implementation details, event schema, and log rotation.
 - Dashboard visual design.
 - Test strategy, within §6.
 
