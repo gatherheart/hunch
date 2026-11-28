@@ -39,7 +39,7 @@ export async function fetchPage(url: string, opts: FetchOptions): Promise<FetchR
     let current = new URL(url);
     for (let redirects = 0; ; redirects++) {
       if (current.protocol !== 'http:' && current.protocol !== 'https:') throw new Error(`unsupported protocol: ${current.protocol}`);
-      if (opts.guard) await assertHopAllowed(current);
+      if (opts.guard) await assertHopAllowed(current, signal);
       const res = await fetch(current, { redirect: 'manual', signal, dispatcher });
       const loc = res.headers.get('location');
       if (res.status >= 300 && res.status < 400 && loc) {
@@ -49,10 +49,11 @@ export async function fetchPage(url: string, opts: FetchOptions): Promise<FetchR
         continue;
       }
       const contentType = (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+      const shown = contentType || '(none)';
       const isHtml = contentType === 'text/html';
       if (!isHtml && !contentType.startsWith('text/') && contentType !== 'application/json' && contentType !== 'application/xml') {
         await res.body?.cancel();
-        throw new Error(`unsupported content type: ${contentType}`);
+        throw new Error(`unsupported content type: ${shown}`);
       }
       // Read up to maxBytes, cancel the rest
       const chunks: Uint8Array[] = [];

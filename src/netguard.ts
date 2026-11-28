@@ -53,8 +53,13 @@ export function isPublicAddress(ip: string): boolean {
     if (!g) return false;
     if (g.every((x) => x === 0)) return false; // ::
     if (g.slice(0, 7).every((x) => x === 0) && g[7] === 1) return false; // ::1
-    // IPv4-mapped: check the embedded v4
-    if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff) return !v4Private(g[6] >> 8, g[6] & 255, g[7] >> 8);
+    // Embedded v4: mapped, SIIT (::ffff:0:0/96), compatible (::/96), NAT64
+    const zero = (from: number, to: number) => g.slice(from, to).every((x) => x === 0);
+    const mapped = zero(0, 5) && g[5] === 0xffff;
+    const siit = zero(0, 4) && g[4] === 0xffff && g[5] === 0;
+    const compat = zero(0, 6);
+    const nat64 = g[0] === 0x64 && g[1] === 0xff9b && zero(2, 6);
+    if (mapped || siit || compat || nat64) return !v4Private(g[6] >> 8, g[6] & 255, g[7] >> 8);
     if ((g[0] & 0xfe00) === 0xfc00) return false; // fc00::/7
     if ((g[0] & 0xffc0) === 0xfe80) return false; // fe80::/10
     if ((g[0] & 0xff00) === 0xff00) return false; // ff00::/8
@@ -63,14 +68,25 @@ export function isPublicAddress(ip: string): boolean {
   return false;
 }
 
+// Reject when the signal aborts before the promise settles
+export function raceAbort<T>(p: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return p;
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason ?? new Error('aborted'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    p.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+    if (signal.aborted) onAbort();
+  });
+}
+
 // Reject literal private hosts and names that resolve to private addresses
-export async function assertHopAllowed(url: URL): Promise<void> {
+export async function assertHopAllowed(url: URL, signal?: AbortSignal): Promise<void> {
   const host = url.hostname.replace(/^\[|\]$/g, '');
   if (isIP(host)) {
     if (!isPublicAddress(host)) throw privateError(`blocked private address: ${host}`);
     return;
   }
-  const addrs = await lookupAsync(host, { all: true });
+  const addrs = await raceAbort(lookupAsync(host, { all: true }), signal);
   if (addrs.length === 0) throw privateError(`no addresses for ${host}`);
   for (const { address } of addrs) {
     if (!isPublicAddress(address)) throw privateError(`blocked private address: ${host} -> ${address}`);
