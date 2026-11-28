@@ -30,6 +30,15 @@
     after Claude opens a result from the same search.
   - Decay old observations so the model follows changing habits.
 
+## Reliability
+
+- [ ] **Find why a headless session did not exit.** In the research A/B, one
+  `claude -p` run with prefetch off finished its task in 19.8 s but its process
+  lived for 1,072 s, past the harness's SIGTERM at 600 s. Check whether the hunch
+  server (shutdown path, open channel or dashboard sockets, worker pool) can
+  delay Claude Code's exit, and make the harness kill with SIGKILL after a grace
+  period.
+
 ## Accuracy metrics
 
 - [x] **Order `predicted` by confidence, not utility.** `search` events store
