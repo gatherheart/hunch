@@ -1,6 +1,6 @@
 // A/B test with real Claude Code sessions: hunch enabled vs. not enabled.
 // Spends API tokens. Usage:
-//   npm run build && node bench/ab.mjs --limit 20 --repeats 1 --model sonnet
+//   npm run build && node bench/ab.mjs --limit 20 --repeats 1 --model sonnet [--hint]
 import { execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -32,6 +32,8 @@ const baseEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !
 
 const FETCH = new Set(['WebFetch', 'mcp__plugin_hunch_hunch__web_fetch']);
 execFileSync('node', [CLI, 'enable', '--project', arms.on.proj], { env: { ...baseEnv, HUNCH_HOME: arms.on.home } });
+// --hint: the "on" arm also tells Claude which results are prefetched.
+if (process.argv.includes('--hint')) writeFileSync(join(arms.on.proj, '.hunch.json'), JSON.stringify({ ...JSON.parse(readFileSync(join(arms.on.proj, '.hunch.json'), 'utf8')), hint: true }));
 
 function runOnce(arm, prompt) {
   const { home, proj } = arms[arm];

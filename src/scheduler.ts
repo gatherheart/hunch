@@ -79,7 +79,8 @@ export class Scheduler {
     try { this.events.append({ t: this.now(), session: this.sessionId, ...e }); } catch { /* ignore */ }
   }
 
-  onSearch(msg: SearchMessage): string {
+  // Returns predictions most likely first.
+  onSearch(msg: SearchMessage, o: { hinted?: boolean } = {}): { searchId: string; predicted: { rank: number; url: string }[] } {
     const searchId = randomUUID();
     const ranks = new Map<string, number>();
     msg.urls.forEach((u, i) => {
@@ -96,8 +97,8 @@ export class Scheduler {
     this.predictor.recordSearch(hosts);
     const preds = this.predictor.predict(msg.urls);
     // Logged in likelihood order; utility only orders the queue.
-    const predicted = [...preds].sort((a, b) => b.confidence - a.confidence || a.rank - b.rank).map(p => p.rank);
-    this.emit({ type: 'search', searchId, predicted, hosts });
+    const likely = [...preds].sort((a, b) => b.confidence - a.confidence || a.rank - b.rank);
+    this.emit({ type: 'search', searchId, predicted: likely.map(p => p.rank), hosts, ...(o.hinted && likely.length ? { hinted: true } : {}) });
 
     for (const p of preds) {
       const key = normalizeUrl(p.url);
@@ -108,7 +109,7 @@ export class Scheduler {
       this.enqueue({ key, url: p.url, host: hostOf(p.url), rank: p.rank, searchId, utility: p.utility });
     }
     this.pump();
-    return searchId;
+    return { searchId, predicted: likely.map(p => ({ rank: p.rank, url: p.url })) };
   }
 
   private searchRec(id: string): SearchRec | undefined {

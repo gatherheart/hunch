@@ -60,3 +60,11 @@ test('formatReplay prints one row per variant', () => {
   expect(out).toContain('v1: rank only, cold 1-3');
   expect(out).toContain('current, tau 0.3');
 });
+
+test('hinted searches are left out of replay', () => {
+  const ev = log(4);
+  (ev[0] as HunchEvent).hinted = true;
+  const r = replay(ev, defaultVariants()[1]);
+  expect(r).toMatchObject({ searches: 3, hinted: 1 });
+  expect(formatReplay([r])).toContain('1 hinted searches skipped');
+});

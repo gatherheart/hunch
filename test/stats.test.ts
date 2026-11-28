@@ -56,3 +56,10 @@ test('precision = claimed / (claimed + discarded)', () => {
   expect(computeStats([]).precision).toBeNull();
   expect(formatStats(null, s, [])).toContain('prefetch precision: 75%');
 });
+
+test('hinted searches are counted and flagged', () => {
+  const s = computeStats([ev('search', { hinted: true }), ev('search')]);
+  expect(s.hinted).toBe(1);
+  expect(formatStats(null, s, [])).toContain('hint shown in 1 of 2 searches');
+  expect(formatStats(null, computeStats([ev('search')]), [])).not.toContain('hint shown');
+});

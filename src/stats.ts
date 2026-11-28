@@ -6,18 +6,20 @@ export interface StatsSummary {
   searches: number; fetches: number; hits: number; joins: number; misses: number;
   hitRate: number; joinRate: number; missRate: number; savedMs: number; wasted: number; wastedBytes: number;
   claims: number; precision: number | null;
+  hinted: number; // searches where Claude was told what is prefetched
   top1HitRate: number | null; top3Recall: number | null;
 }
 
 export function computeStats(events: HunchEvent[], session?: string): StatsSummary {
   const list = session === undefined ? events : events.filter(e => e.session === session);
-  let searches = 0, hits = 0, joins = 0, misses = 0, savedMs = 0, wasted = 0, wastedBytes = 0, claims = 0;
+  let searches = 0, hits = 0, joins = 0, misses = 0, savedMs = 0, wasted = 0, wastedBytes = 0, claims = 0, hinted = 0;
   const predicted = new Map<string, number[]>();
   const opened = new Map<string, Set<number>>();
 
   for (const e of list) {
     if (e.type === 'search') {
       searches++;
+      if (e.hinted) hinted++;
       if (e.searchId && Array.isArray(e.predicted)) predicted.set(e.searchId, e.predicted);
     } else if (e.type === 'claim') {
       claims++;
@@ -53,6 +55,7 @@ export function computeStats(events: HunchEvent[], session?: string): StatsSumma
     savedMs, wasted, wastedBytes,
     // Used prefetches / settled prefetches (live cache entries excluded).
     claims, precision: claims + wasted ? claims / (claims + wasted) : null,
+    hinted,
     top1HitRate: withOpens ? top1 / withOpens : null,
     top3Recall: ranks ? inTop3 / ranks : null,
   };
@@ -68,6 +71,7 @@ function block(title: string, s: StatsSummary): string[] {
     `  time saved: ${(s.savedMs / 1000).toFixed(1)}s`,
     `  prefetch precision: ${pct(s.precision)}   used: ${s.claims}   wasted: ${s.wasted} (${s.wastedBytes} bytes)`,
     `  top-1 hit rate: ${pct(s.top1HitRate)}   top-3 recall: ${pct(s.top3Recall)}`,
+    ...(s.hinted ? [`  hint shown in ${s.hinted} of ${s.searches} searches (these opens are steered)`] : []),
   ];
 }
 

@@ -6,6 +6,7 @@ import { hunchHome } from './config.js';
 
 // sun_path limit: 104 bytes on macOS, 108 on Linux (incl. NUL).
 const MAX_SOCKET_PATH = 103;
+const MAX_MESSAGE = 256 * 1024;
 
 // Hashed so the path stays short (Unix socket limit ~104 chars).
 export function channelPath(key: string): string {
@@ -28,7 +29,7 @@ function listen(server: Server, path: string): Promise<void> {
 }
 
 export async function serveChannel(
-  keys: string[], onMessage: (msg: unknown) => void,
+  keys: string[], onMessage: (msg: unknown) => unknown, // an object return is sent back as the reply
 ): Promise<{ close(): Promise<void>; servers: Server[] }> {
   if (process.platform !== 'win32') mkdirSync(join(hunchHome(), 'run'), { recursive: true, mode: 0o700 });
   const servers: { server: Server; path: string }[] = [];
@@ -50,10 +51,15 @@ export async function serveChannel(
         sock.on('error', () => {});
         sock.on('data', chunk => {
           buf += chunk;
+          if (buf.length > MAX_MESSAGE) { sock.destroy(); return; }
           let i: number;
-          while ((i = buf.indexOf('\n')) >= 0) {
-            const line = buf.slice(0, i); buf = buf.slice(i + 1);
-            try { onMessage(JSON.parse(line)); } catch { /* ignore bad line */ }
+          // One message per connection; always close so the sender never waits.
+          if ((i = buf.indexOf('\n')) >= 0) {
+            const line = buf.slice(0, i); buf = '';
+            let reply: unknown;
+            try { reply = onMessage(JSON.parse(line)); } catch { /* ignore bad line */ }
+            if (reply && typeof reply === 'object') sock.end(JSON.stringify(reply) + '\n');
+            else sock.end();
           }
         });
       });
@@ -91,4 +97,41 @@ export async function sendToChannel(keys: string[], msg: unknown, timeoutMs: num
     if (await sendOne(key, line, left)) return true;
   }
   return false;
+}
+
+// Sends one message and waits for a reply line. Tries keys in order until one connects.
+export async function requestChannel(keys: string[], msg: unknown, timeoutMs: number): Promise<{ delivered: boolean; reply: unknown }> {
+  const line = JSON.stringify(msg) + '\n';
+  const deadline = Date.now() + timeoutMs;
+  for (const key of keys) {
+    const left = deadline - Date.now();
+    if (left <= 0) break;
+    const r = await requestOne(key, line, left);
+    if (r.delivered) return r;
+  }
+  return { delivered: false, reply: null };
+}
+
+function requestOne(key: string, line: string, timeoutMs: number): Promise<{ delivered: boolean; reply: unknown }> {
+  return new Promise(resolve => {
+    let delivered = false;
+    let done = false;
+    let buf = '';
+    const sock = createConnection(channelPath(key));
+    const finish = (reply: unknown) => {
+      if (done) return;
+      done = true; clearTimeout(timer); sock.destroy(); resolve({ delivered, reply });
+    };
+    const timer = setTimeout(() => finish(null), timeoutMs);
+    sock.setEncoding('utf8');
+    sock.on('error', () => finish(null));
+    sock.on('connect', () => { sock.write(line, () => { delivered = true; }); });
+    sock.on('data', chunk => {
+      buf += chunk;
+      const i = buf.indexOf('\n');
+      if (i < 0) return;
+      try { finish(JSON.parse(buf.slice(0, i))); } catch { finish(null); }
+    });
+    sock.on('end', () => finish(null));
+  });
 }

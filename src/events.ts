@@ -7,7 +7,7 @@ export type EventType = 'search' | 'prefetch_start' | 'prefetch_done' | 'hit' | 
 export interface HunchEvent {
   t: number; type: EventType; session: string; searchId?: string; url?: string;
   host?: string; rank?: number | null; ms?: number; bytes?: number; savedMs?: number; status?: number; predicted?: number[];
-  hosts?: string[];
+  hosts?: string[]; hinted?: boolean;
 }
 
 export class EventLog {

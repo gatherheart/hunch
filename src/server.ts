@@ -8,6 +8,7 @@ import { EventLog } from './events.js';
 import { fetchPage } from './fetcher.js';
 import { createHunchServer } from './mcpServer.js';
 import { createConvertPool } from './convertPool.js';
+import { formatHint } from './hint.js';
 import { Predictor } from './predictor.js';
 import { Scheduler } from './scheduler.js';
 import { rankTable } from './stats.js';
@@ -45,8 +46,12 @@ async function main(): Promise<void> {
   try {
     channel = await serveChannel(keys, msg => {
       try {
-        if (enabled && isSearchMessage(msg)) scheduler.onSearch(msg);
+        if (enabled && isSearchMessage(msg)) {
+          const r = scheduler.onSearch(msg, { hinted: cfg.hint });
+          if (cfg.hint && r.predicted.length) return { hint: formatHint(r.predicted) };
+        }
       } catch { /* ignore */ }
+      return undefined;
     });
   } catch (e) {
     console.error('hunch: prefetch channel unavailable:', e instanceof Error ? e.message : e);

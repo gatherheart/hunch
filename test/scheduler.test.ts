@@ -311,3 +311,12 @@ test('close logs unclaimed prefetches as discards and starts nothing new', async
   expect(calls.length).toBe(before);
   expect(s.peek('https://a.com/')).toBeNull();
 });
+
+test('onSearch returns predictions most likely first; hinted is logged only when asked', () => {
+  const r = s.onSearch(msg(A4));
+  expect(r.predicted.map(p => p.rank)).toEqual([1, 2, 3]);
+  expect(r.predicted[0].url).toBe('https://a.com/');
+  expect(events.find(e => e.type === 'search')!.hinted).toBeUndefined();
+  s.onSearch(msg(['https://x.com/']), { hinted: true });
+  expect(events.filter(e => e.type === 'search')[1].hinted).toBe(true);
+});

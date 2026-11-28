@@ -31,6 +31,22 @@ Each search result rank `i` is a pattern, `WebSearch(ok) → web_fetch(result_in
 
 The host lift is hunch's own extension. PASTE's patterns have no per-argument factor.
 
+## Hint
+
+With `"hint": true`, the hook adds one line to Claude's context after each search, naming the results being prefetched:
+
+```
+[hunch] Search results #1 (nodejs.org/api/fs.html) and #2 (developer.mozilla.org/...) are being prefetched; web_fetch on them returns faster.
+```
+
+The server replies to the hook with its predictions, and the hook returns them as `additionalContext`. The line is built from parsed URLs (host and path, at most 60 characters each), so it can't carry other text from the search results.
+
+The hint can raise the hit rate, because Claude may prefer prefetched pages. That also changes what Claude opens, so:
+- it is off by default;
+- hinted searches are marked in the event log and counted in `/hunch:stats`;
+- `/hunch:replay` leaves hinted searches out, because their opens were steered by the model that made the hint;
+- the live model still learns from hinted searches, so it can reinforce its own guesses. Compare with `node bench/ab.mjs --hint`.
+
 ## Mapping to PASTE
 
 | PASTE concept | In hunch |
