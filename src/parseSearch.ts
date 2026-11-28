@@ -1,0 +1,25 @@
+import { normalizeUrl } from './url.js';
+
+const isObj = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === 'object' && !Array.isArray(v);
+
+// Flattens results[].content[].url in order; skips text entries; dedupes.
+export function extractSearch(toolResponse: unknown): { query: string; urls: string[] } | null {
+  let r = toolResponse;
+  if (typeof r === 'string') {
+    try { r = JSON.parse(r); } catch { return null; }
+  }
+  if (!isObj(r) || !Array.isArray(r.results)) return null;
+  const urls: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of r.results) {
+    if (!isObj(entry) || !Array.isArray(entry.content)) continue;
+    for (const item of entry.content) {
+      if (!isObj(item) || typeof item.url !== 'string') continue;
+      const n = normalizeUrl(item.url);
+      if (n && !seen.has(n)) { seen.add(n); urls.push(n); }
+    }
+  }
+  if (urls.length === 0) return null;
+  return { query: typeof r.query === 'string' ? r.query : '', urls };
+}
