@@ -89,6 +89,18 @@ describe('extraction hardening', () => {
     expect(md.startsWith('a a a')).toBe(true);
     expect(md).not.toContain('bad()');
   });
+  test('case-folding length changes do not drift script detection', () => {
+    const html = 'İ'.repeat(20) + '<span>a</span>'.repeat(60000) + '<script>bad()</script><style>.evil{}</style>TAIL';
+    const md = htmlToMarkdown(html, 'https://x.com/');
+    expect(md).toContain('TAIL');
+    expect(md).not.toContain('bad()');
+    expect(md).not.toContain('.evil');
+  });
+  test('bare < keeps following text; <script-x> is not script', () => {
+    const md = htmlToMarkdown('<span>a</span>'.repeat(60000) + '1 < 2 and more text <script-x>kept</script-x>', 'https://x.com/');
+    expect(md).toContain('1 < 2 and more text');
+    expect(md).toContain('kept');
+  });
   test.each(['<script>', '<a', '<style>', '<!--'])('unclosed %s x60000 is linear', (frag) => {
     const t = performance.now();
     htmlToMarkdown('<html><body>' + frag.repeat(60000), 'https://x.com/');

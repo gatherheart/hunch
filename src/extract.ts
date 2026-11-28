@@ -39,7 +39,7 @@ function tooManyTags(html: string): boolean {
 
 // Bounded fallback: one linear scan that drops tags and script/style blocks.
 function plainText(html: string): string {
-  const lower = html.toLowerCase();
+  const closers = { script: /<\/script/gi, style: /<\/style/gi };
   let out = '';
   let i = 0;
   for (;;) {
@@ -48,14 +48,22 @@ function plainText(html: string): string {
       out += html.slice(i);
       break;
     }
+    // A bare "<" is text, not a tag
+    if (!/[a-zA-Z/!?]/.test(html[lt + 1] ?? '')) {
+      out += html.slice(i, lt + 1);
+      i = lt + 1;
+      continue;
+    }
     out += html.slice(i, lt) + ' ';
     const gt = html.indexOf('>', lt);
     if (gt < 0) break; // unclosed tag: drop the rest
-    const raw = /^<(script|style)(?![a-z0-9])/.exec(lower.slice(lt, lt + 8));
+    const raw = /^<(script|style)(?![a-z0-9-])/i.exec(html.slice(lt, lt + 8));
     if (raw) {
-      const end = lower.indexOf('</' + raw[1], gt);
-      if (end < 0) break; // unclosed block: drop the rest
-      const close = html.indexOf('>', end);
+      const re = closers[raw[1].toLowerCase() as 'script' | 'style'];
+      re.lastIndex = gt;
+      const end = re.exec(html);
+      if (!end) break; // unclosed block: drop the rest
+      const close = html.indexOf('>', end.index);
       if (close < 0) break;
       i = close + 1;
     } else {
