@@ -1,0 +1,71 @@
+{
+  "session_id": "SESSION_ID_PLACEHOLDER",
+  "transcript_path": "/TRANSCRIPT_PATH_PLACEHOLDER.jsonl",
+  "cwd": "/CWD_PLACEHOLDER",
+  "prompt_id": "784a9ec8-2ba1-467f-8c80-12dace3add01",
+  "permission_mode": "auto",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "WebSearch",
+  "tool_input": {
+    "query": "model context protocol specification",
+    "mode": "standard"
+  },
+  "tool_response": {
+    "query": "model context protocol specification",
+    "results": [
+      {
+        "tool_use_id": "srvtoolu_01XDzCTs8xbwMEPphHVb181N",
+        "content": [
+          {
+            "title": "> ## Documentation Index",
+            "url": "https://modelcontextprotocol.io/specification/draft/index.md"
+          },
+          {
+            "title": "> ## Documentation Index",
+            "url": "https://modelcontextprotocol.io/specification/latest.md"
+          },
+          {
+            "title": "> ## Documentation Index",
+            "url": "https://modelcontextprotocol.io/specification/2026-07-28/index.md"
+          },
+          {
+            "title": "> ## Documentation Index",
+            "url": "https://modelcontextprotocol.io/specification/2026-07-28.md"
+          },
+          {
+            "title": "> ## Documentation Index",
+            "url": "https://modelcontextprotocol.io/specification/2025-03-26.md"
+          },
+          {
+            "title": "> ## Documentation Index",
+            "url": "https://modelcontextprotocol.io/specification/2024-11-05.md"
+          },
+          {
+            "title": "> ## Documentation Index",
+            "url": "https://modelcontextprotocol.io/specification/2025-06-18/index.md"
+          },
+          {
+            "title": "> ## Documentation Index",
+            "url": "https://modelcontextprotocol.io/specification/2025-11-25.md"
+          },
+          {
+            "title": "> ## Documentation Index",
+            "url": "https://modelcontextprotocol.io/specification/2024-11-05/index.md"
+          },
+          {
+            "title": "> ## Documentation Index",
+            "url": "https://modelcontextprotocol.io/specification/2025-03-26/index.md"
+          }
+        ]
+      },
+      "The official Model Context Protocol site hosts the specification in several dated versions, and the \"latest\" page points to a 2026-07-28 revision.\n\n- **What it is:** MCP is an open protocol that enables seamless integration between LLM applications and external data sources and tools.\n- **Architecture:** Messages use JSON-RPC 2.0, with hosts (the LLM applications), clients (connectors inside the host), and servers (which supply context and capabilities) (1-3).\n- **Server features:** Servers can expose resources, prompts, and tools (1-5). Older versions also let clients offer sampling, which covers server-initiated LLM interactions (5-1).\n- **Extensions:** The 2026-07-28 revision describes opt-in extensions, such as Tasks for long-running operations, which must be agreed by both client and server during initialization (3-3, 3-4).\n- **Security:** The spec stresses user consent, data privacy, and caution with tools, since tools can run arbitrary code. It also notes that MCP cannot enforce these principles at the protocol level, so implementors must build the safeguards themselves (4-5, 4-6, 1-6).\n\nVersions listed in the results are 2024-11-05, 2025-03-26, 2025-06-18, 2025-11-25, and 2026-07-28, plus a draft page. The sources don't say which one is the stable release, so check the spec site directly before relying on any version."
+    ],
+    "durationSeconds": 5.257420291999999,
+    "searchCount": 1
+  },
+  "tool_use_id": "toolu_01BbTgJcajzYGeHm46eu6N4C",
+  "duration_ms": 5260
+}

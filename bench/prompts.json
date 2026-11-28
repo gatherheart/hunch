@@ -1,0 +1,22 @@
+[
+  "What default value does PostgreSQL 17 use for max_connections, and what do the docs say it is limited by?",
+  "Which HTTP status code does RFC 9110 assign to 'Content Too Large', and what was its old name?",
+  "Which Node.js version marked the global fetch API as stable (no longer experimental)?",
+  "What does pnpm's --frozen-lockfile flag do, and is it on by default in CI?",
+  "What is the default terminationGracePeriodSeconds for a Kubernetes Pod?",
+  "What is the maximum size of a single item in Amazon DynamoDB?",
+  "Which Python version introduced the match statement, and which PEP specifies it?",
+  "What does Redis's maxmemory-policy allkeys-lru do, according to the official docs?",
+  "Which Rust version stabilized the 2024 edition, and when was it released?",
+  "What does Kotlin's @JvmStatic annotation do?",
+  "What is the maximum request payload size for a synchronous AWS Lambda invocation?",
+  "What does git switch --detach do, according to the official Git docs?",
+  "What does the HTTP header Cross-Origin-Opener-Policy: same-origin do, according to MDN?",
+  "What is the maximum database size SQLite supports?",
+  "Which TLS versions does Mozilla's 'intermediate' server-side TLS configuration allow?",
+  "Which kinds of values can't JavaScript's structuredClone clone?",
+  "What is the default garbage collector in JDK 21?",
+  "What does Docker's --init flag for docker run do?",
+  "What is 'sampling' in the Model Context Protocol specification?",
+  "What does the Cache-Control directive stale-while-revalidate do, per RFC 5861?"
+]

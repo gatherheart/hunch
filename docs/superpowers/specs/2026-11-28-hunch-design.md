@@ -104,11 +104,13 @@ Everything ships in one plugin repo:
 
 - By default the MCP server exposes **no tools**, and the hook does nothing (the project is not enabled).
 - `/hunch:enable` turns `hunch` on for the current project:
-  - writes `{"enabled": true}` to the project's `.hunch.json`;
-  - adds a deny rule for the built-in `WebFetch` to `.claude/settings.local.json`.
-- The server then exposes `web_fetch` (via `tools/list_changed`, or after a restart; see assumption 4).
-- `/hunch:disable` reverses both changes, touching only the entries `hunch` added.
-- A global opt-in (`~/.hunch/config.json`) exists for users who want it everywhere. It's off by default.
+  - registers the project's real path (symlinks resolved) in `~/.hunch/projects.json`, as `{ "<realpath>": true }`;
+  - adds a deny rule for the built-in `WebFetch` to `.claude/settings.local.json`, and records that rule in the project's `.hunch.json` (`managedDenyRules`, `createdDeny`) so `disable` removes only what `hunch` added.
+- The server watches `projects.json` and exposes `web_fetch` (via `tools/list_changed`, or after a restart; see assumption 4). The dashboard runs only while the project is enabled.
+- `/hunch:disable` unregisters the project and removes the deny rule, touching only the entries `hunch` added.
+- A global opt-in (`"enabled": true` in `~/.hunch/config.json`) exists for users who want it everywhere. It's off by default.
+- **Why the opt-in lives in the user's home:** a project's `.hunch.json` can be committed or arrive with a clone, so it must not be able to turn on background fetching. `enabled` in a project `.hunch.json` is ignored. Only the user's own `~/.hunch` (the registry or the global config) enables `hunch`.
+- **Type checks:** every config key, from either file, is used only if its JSON type matches the default's type, and numbers must be finite and greater than 0. Otherwise the default applies. For example `"enabled": "false"` is not `true`, and `"tau": "x"` gives 0.15.
 
 ### 5.3 The `web_fetch` tool
 
@@ -158,30 +160,32 @@ Everything ships in one plugin repo:
   - remove `utm_*` and similar tracking parameters;
   - sort the remaining query parameters;
   - treat a trailing `/` on the path as equivalent.
-- **Real (non-speculative) fetches** to private addresses are allowed, the same as with the built-in tool. Only *speculative* fetches are restricted.
+- **Real (non-speculative) fetches** to private addresses are allowed, the same as with the built-in tool, when Claude asks for a private URL directly. If a real fetch starts at a public host, every redirect hop must also be public, so a public page can't bounce the fetch into the local network.
 
 ### 5.6 Prediction (frequency-based, per PASTE)
 
 PASTE predicts with frequent patterns whose confidence is an empirical frequency from past traces. hunch applies this to search results. Each rank `i` is its own pattern, `WebSearch(ok) → web_fetch(result_index(i))`, with its own confidence.
 
 - **Counting:** every `web_fetch` is matched to the most recent search in the same session that listed its URL, and the event records which rank was opened.
-- **Confidence:** `confidence(i) = (opens(i) + 1) / (searches + 2)`, the smoothed empirical frequency of Claude opening rank `i` after a search.
+- **Confidence:** `rate(i) = (opens(i) + 1) / (searches + 2)`, the smoothed empirical frequency of Claude opening rank `i` after a search. After cold start, `confidence(i, host) = min(1, rate(i) × lift(host))`.
+- **Host lift:** `lift(h) = (opens(h) + 5) / (expected(h) + 5)`. `expected(h)` adds `rate(i)` each time host `h` appears at rank `i`, so it is how often Claude would open `h` if only rank mattered. A site Claude favors gets a lift above 1, and a site it skips gets a lift below 1. The prior of 5 keeps little-seen hosts near 1. Hosts are compared lowercase without a leading `www.`.
 - **Admission:** rank `i` is admitted if `confidence(i) ≥ τ` (default `τ = 0.15`).
 - **Ordering:** admitted ranks are ordered greedily by `utility(i) = confidence(i) × expected_fetch_time(i)`. Expected fetch time comes from history (per domain if known, otherwise a global average).
 - **Budget:** at most 5 speculative fetches per search (default), within the concurrency caps in §5.5. The effective k is however many ranks pass admission and fit the budget. It is not a fixed number.
-- **Cold start:** seed patterns for ranks 1–3 start at a default confidence (0.3). As in PASTE, operator-written patterns go through the same rules, and real counts take over as data accumulates.
+- **Cold start:** seed patterns for ranks 1–2 start at a default confidence (0.3) for the first 20 searches, without host lift. As in PASTE, operator-written patterns go through the same rules, and real counts take over as data accumulates. (v1 seeded ranks 1–3. That was cut to reduce unopened prefetches.)
 - **Fallback pattern:** after a failed `web_fetch` on rank `i`, the next not-yet-fetched rank is admitted regardless of `τ`, within budget.
-- **Not from the paper (possible later extension):** per-domain open frequencies as an extra factor. Content-relevance heuristics such as query–title matching are deliberately excluded.
+- **Not from the paper:** the host lift is an extension. PASTE's patterns have no per-argument-value factor. Content-relevance heuristics such as query–title matching are deliberately excluded.
 
 ### 5.7 Stats and dashboard
 
-- **Events** (JSONL in `~/.hunch/events.jsonl`, rotated): `search`, `prefetch_start`, `prefetch_done`, `hit`, `join`, `miss`, `discard`, `preempt`. Each carries session ID, timing, rank, and bytes.
+- **Events** (JSONL in `~/.hunch/events.jsonl`, rotated): `search`, `prefetch_start`, `prefetch_done`, `hit`, `join`, `miss`, `claim`, `discard`, `preempt`. Each carries session ID, timing, rank, and bytes. A `search` event lists predicted ranks most likely first (by confidence, not utility) and the host at each rank. `claim` is logged the first time Claude uses a prefetch.
 - **Seconds saved:** for a hit, the prefetch's fetch time; for a join, how long the prefetch had already been running.
-- **Waste:** prefetched pages that were never opened (count and bytes). Shown next to savings, so the demo is honest about the cost.
+- **Waste:** prefetched pages that were never opened (count and bytes). They are logged when they expire or when the session ends. Shown next to savings, so the demo is honest about the cost.
+- **Precision:** `claims / (claims + discards)`, the share of settled prefetches that Claude used. Prefetches still cached in a live session are not counted yet.
 - **`/hunch:stats`** prints, for the current session and all time:
   - hit rate, join rate, miss rate;
   - seconds saved;
-  - waste;
+  - prefetch precision and waste;
   - top-1 hit rate and top-3 recall per search (O2);
   - the per-rank confidences and which ranks currently pass `τ`.
 - **Dashboard:** a localhost page that reads the event log and shows the same numbers, live counters, and a per-search timeline (search returned → prefetches → Claude's fetch). Several sessions may run at once: the first process to bind the port serves it, and the rest only write events.
@@ -189,7 +193,7 @@ PASTE predicts with frequent patterns whose confidence is an empirical frequency
 ### 5.8 Config
 
 `~/.hunch/config.json` (global), merged with `<project>/.hunch.json` (project). Covers:
-- enabled;
+- enabled (global file only; per-project opt-in is `~/.hunch/projects.json`, see §5.2);
 - confidence threshold `τ`, per-search budget, and cold-start confidence;
 - caps, timeouts, and freshness window;
 - dashboard port.
