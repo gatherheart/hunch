@@ -34,7 +34,14 @@ The script simulates searches against the built plugin, waits 3 s (Claude's thin
 | Synthetic, 45k tags (under the 50k bound) | 0.5 MB | 1,242 ms |
 | Synthetic, 180k tags (plain-text fallback) | 1.9 MB | 70 ms |
 
-Conversion blocks the server while it runs. Moving it to a worker thread is in [TODO.md](../TODO.md).
+In v1, conversion blocked the server while it ran. It now runs in worker threads:
+
+| Cache hits served while nodejs.org `fs` docs convert | v1 (main thread) | worker threads |
+|---|---|---|
+| Max latency | 645 ms | **5 ms** |
+| p50 / p90 | 1 / 2 ms | 2 / 3 ms |
+
+A worker's first conversion includes about 170 ms of startup (tsx in tests; less from `dist/`).
 
 ## 2. Real Claude Code sessions (`npm run bench:ab`)
 

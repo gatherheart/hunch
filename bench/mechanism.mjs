@@ -10,7 +10,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const SERVER = join(ROOT, 'dist/server.js');
+const SERVER = process.env.HUNCH_BENCH_SERVER ?? join(ROOT, 'dist/server.js'); // override to compare builds
 const HOOK = join(ROOT, 'dist/hook.js');
 const CLI = join(ROOT, 'dist/cli.js');
 const THINK_MS = Number(process.env.THINK_MS ?? 3000);
@@ -103,6 +103,19 @@ try {
   for (const u of JOIN) out.immediate.push(await webFetch(j.client, u));
   await j.client.close();
 
+  // Cache hits while a heavy page (nodejs.org fs docs, ~0.7 s to convert) is being prefetched.
+  out.hitsDuringHeavy = [];
+  const c = await startServer('bench-heavy', proj);
+  runHook('bench-heavy', proj, ['https://example.com/']);
+  await sleep(2000);
+  runHook('bench-heavy', proj, ['https://nodejs.org/api/fs.html']);
+  const until = performance.now() + 2500;
+  while (performance.now() < until) {
+    out.hitsDuringHeavy.push((await webFetch(c.client, 'https://example.com/')).ms);
+    await sleep(20);
+  }
+  await c.client.close();
+
   // Baseline: same pages without a search. Runs last, so CDNs are warm (conservative).
   out.baseline = [];
   const b = await startServer('bench-base', proj);
@@ -125,6 +138,7 @@ console.log(`server memory:       ${out.startup.enabled.idleRssMb.toFixed(0)} MB
 console.log(`prefetched opens:    ${hits.length}/${out.prefetched.length} hits after ${THINK_MS} ms think time`);
 console.log(`  hunch:             ${fmt(hitMs)}, total ${sum(hitMs).toFixed(0)} ms`);
 console.log(`  on-demand:         ${fmt(baseMs)}, total ${sum(baseMs).toFixed(0)} ms`);
+console.log(`hits during a heavy conversion: ${out.hitsDuringHeavy.length} calls, max ${Math.max(...out.hitsDuringHeavy).toFixed(0)} ms, ${fmt(out.hitsDuringHeavy)}`);
 console.log('immediate opens (200 ms after search):');
 for (const x of out.immediate) console.log(`  ${x.kind.padEnd(5)} ${x.ms.toFixed(0).padStart(6)} ms vs ${base[x.url].toFixed(0).padStart(6)} ms  ${x.url}`);
 const i = process.argv.indexOf('--json');

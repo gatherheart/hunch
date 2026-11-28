@@ -38,7 +38,7 @@ function tooManyTags(html: string): boolean {
 }
 
 // Bounded fallback: one linear scan that drops tags and script/style blocks.
-function plainText(html: string): string {
+export function plainText(html: string): string {
   const closers = { script: /<\/script/gi, style: /<\/style/gi };
   let out = '';
   let i = 0;

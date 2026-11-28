@@ -9,7 +9,7 @@
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "build": "esbuild src/server.ts src/hook.ts src/cli.ts --bundle --platform=node --format=esm --target=node20 --minify --outdir=dist --banner:js=\"import{createRequire}from'module';const require=createRequire(import.meta.url);\"",
+    "build": "esbuild src/server.ts src/hook.ts src/cli.ts src/convertWorker.ts --bundle --platform=node --format=esm --target=node20 --minify --outdir=dist --banner:js=\"import{createRequire}from'module';const require=createRequire(import.meta.url);\"",
     "bench": "node bench/mechanism.mjs",
     "bench:ab": "node bench/ab.mjs"
   },

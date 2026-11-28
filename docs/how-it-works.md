@@ -16,6 +16,7 @@ Each result ends with a trailer such as `[hunch] prefetched — saved 2.4s` or `
 - **Limits:** 4 concurrent fetches per session and 2 per host. Responses are capped at 2 MB with a 15 s timeout.
 - **Freshness:** cached pages expire after 10 minutes. Unused ones are logged as waste when they expire or when the session ends.
 - **Redirects:** a redirected page is cached under its final URL too.
+- **Conversion:** HTML → Markdown runs in a pool of 2 worker threads, so the server keeps answering while a large page converts. A page that takes over 5 s is cut off and returned as plain text, and the worker is replaced. If workers can't start, conversion runs on the main thread.
 
 ## Prediction
 
@@ -57,6 +58,5 @@ Events are logged to `~/.hunch/events.jsonl` (rotated at 10 MB).
 
 - The built-in WebSearch result format is undocumented and may change. If parsing fails, hunch just doesn't prefetch; `web_fetch` still works.
 - PDFs are unsupported.
-- HTML → Markdown conversion runs on the server's main thread, so a very large page can delay other requests (see [TODO.md](../TODO.md)).
 - Restart Claude Code after enable or disable (live tool-list refresh is unverified).
 - `disable` removes the `WebFetch` deny rule hunch added, even if you later add the same rule yourself.
