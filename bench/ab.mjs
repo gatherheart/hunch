@@ -78,7 +78,7 @@ function runOnce(arm, prompt) {
     child.on('close', code => {
       clearTimeout(timer);
       resolve({
-        arm, prompt, code, wallMs: performance.now() - t0,
+        arm, prompt, code, wallMs: performance.now() - t0, session: result?.session_id,
         durationMs: result?.duration_ms, turns: result?.num_turns, costUsd: result?.total_cost_usd, error: result?.is_error ?? true,
         searches: tools.filter(t => t.name === 'WebSearch').length,
         fetches: tools.filter(t => FETCH.has(t.name)).map(t => t.ms),
@@ -112,12 +112,34 @@ const T95 = [NaN, 12.71, 4.30, 3.18, 2.78, 2.57, 2.45, 2.36, 2.31, 2.26, 2.23, 2
 const t95 = df => T95[df] ?? 1.96;
 const s1 = ms => (ms / 1000).toFixed(1) + 's';
 const ok = x => !x.error;
-const stall = x => sum(x.fetches); // time spent waiting on page fetches
+// Fetch latency as hunch saw it (PASTE's observed tool latency): miss = fetch time,
+// join = time left after joining, hit ~ 0. Client stream timing is too coarse.
+const spans = new Map(); // session -> [start, end][]
+for (const a of enabledArms) {
+  let text = '';
+  try { text = readFileSync(join(arms[a].home, 'events.jsonl'), 'utf8'); } catch { continue; }
+  for (const line of text.split('\n')) {
+    let e; try { e = JSON.parse(line); } catch { continue; }
+    if (!['hit', 'join', 'miss'].includes(e.type)) continue;
+    const waited = Math.max(0, (e.ms ?? 0) - (e.type === 'miss' ? 0 : e.savedMs ?? 0));
+    const list = spans.get(e.session) ?? [];
+    list.push([e.t - waited, e.t]);
+    spans.set(e.session, list);
+  }
+}
+const latencies = x => (spans.get(x.session) ?? []).map(([a, b]) => b - a);
+// Union of wait intervals, so parallel fetches are not double-counted.
+const stall = x => {
+  const v = [...(spans.get(x.session) ?? [])].sort((a, b) => a[0] - b[0]);
+  let total = 0, end = -Infinity;
+  for (const [a, b] of v) { if (b <= end) continue; total += b - Math.max(a, end); end = b; }
+  return total;
+};
 
 const lines = ['', 'Arm   Runs Err  Task mean  Task p90  Stall mean  Fetch mean  Fetch p90  Fetches/run  Cost'];
 for (const arm of ARM_NAMES) {
-  const xs = runs.filter(x => x.arm === arm), good = xs.filter(ok), f = good.flatMap(x => x.fetches);
-  lines.push(`${arm.padEnd(6)}${String(xs.length).padEnd(5)}${String(xs.length - good.length).padEnd(5)}${s1(mean(good.map(x => x.wallMs))).padStart(9)}${s1(p90(good.map(x => x.wallMs))).padStart(10)}${s1(mean(good.map(stall))).padStart(12)}${(mean(f).toFixed(0) + 'ms').padStart(12)}${(p90(f).toFixed(0) + 'ms').padStart(11)}${(f.length / (good.length || 1)).toFixed(1).padStart(13)}  $${sum(xs.map(x => x.costUsd ?? 0)).toFixed(2)}`);
+  const xs = runs.filter(x => x.arm === arm), good = xs.filter(ok), f = good.flatMap(latencies);
+  lines.push(`${arm.padEnd(6)}${String(xs.length).padEnd(5)}${String(xs.length - good.length).padEnd(5)}${s1(mean(good.map(x => x.wallMs))).padStart(9)}${s1(p90(good.map(x => x.wallMs))).padStart(10)}${s1(mean(good.map(stall))).padStart(12)}${(mean(f).toFixed(0) + 'ms').padStart(12)}${(p90(f).toFixed(0) + 'ms').padStart(11)}${(good.flatMap(x => x.fetches).length / (good.length || 1)).toFixed(1).padStart(13)}  $${sum(xs.map(x => x.costUsd ?? 0)).toFixed(2)}`);
 }
 
 // Paired by prompt: mean over repeats per arm, then A - B.
