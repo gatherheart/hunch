@@ -167,23 +167,25 @@ Everything ships in one plugin repo:
 PASTE predicts with frequent patterns whose confidence is an empirical frequency from past traces. hunch applies this to search results. Each rank `i` is its own pattern, `WebSearch(ok) → web_fetch(result_index(i))`, with its own confidence.
 
 - **Counting:** every `web_fetch` is matched to the most recent search in the same session that listed its URL, and the event records which rank was opened.
-- **Confidence:** `confidence(i) = (opens(i) + 1) / (searches + 2)`, the smoothed empirical frequency of Claude opening rank `i` after a search.
+- **Confidence:** `rate(i) = (opens(i) + 1) / (searches + 2)`, the smoothed empirical frequency of Claude opening rank `i` after a search. After cold start, `confidence(i, host) = min(1, rate(i) × lift(host))`.
+- **Host lift:** `lift(h) = (opens(h) + 5) / (expected(h) + 5)`. `expected(h)` adds `rate(i)` each time host `h` appears at rank `i`, so it is how often Claude would open `h` if only rank mattered. A site Claude favors gets a lift above 1, and a site it skips gets a lift below 1. The prior of 5 keeps little-seen hosts near 1. Hosts are compared lowercase without a leading `www.`.
 - **Admission:** rank `i` is admitted if `confidence(i) ≥ τ` (default `τ = 0.15`).
 - **Ordering:** admitted ranks are ordered greedily by `utility(i) = confidence(i) × expected_fetch_time(i)`. Expected fetch time comes from history (per domain if known, otherwise a global average).
 - **Budget:** at most 5 speculative fetches per search (default), within the concurrency caps in §5.5. The effective k is however many ranks pass admission and fit the budget. It is not a fixed number.
-- **Cold start:** seed patterns for ranks 1–3 start at a default confidence (0.3). As in PASTE, operator-written patterns go through the same rules, and real counts take over as data accumulates.
+- **Cold start:** seed patterns for ranks 1–2 start at a default confidence (0.3) for the first 20 searches, without host lift. As in PASTE, operator-written patterns go through the same rules, and real counts take over as data accumulates. (v1 seeded ranks 1–3. That was cut to reduce unopened prefetches.)
 - **Fallback pattern:** after a failed `web_fetch` on rank `i`, the next not-yet-fetched rank is admitted regardless of `τ`, within budget.
-- **Not from the paper (possible later extension):** per-domain open frequencies as an extra factor. Content-relevance heuristics such as query–title matching are deliberately excluded.
+- **Not from the paper:** the host lift is an extension. PASTE's patterns have no per-argument-value factor. Content-relevance heuristics such as query–title matching are deliberately excluded.
 
 ### 5.7 Stats and dashboard
 
-- **Events** (JSONL in `~/.hunch/events.jsonl`, rotated): `search`, `prefetch_start`, `prefetch_done`, `hit`, `join`, `miss`, `discard`, `preempt`. Each carries session ID, timing, rank, and bytes.
+- **Events** (JSONL in `~/.hunch/events.jsonl`, rotated): `search`, `prefetch_start`, `prefetch_done`, `hit`, `join`, `miss`, `claim`, `discard`, `preempt`. Each carries session ID, timing, rank, and bytes. A `search` event lists predicted ranks most likely first (by confidence, not utility) and the host at each rank. `claim` is logged the first time Claude uses a prefetch.
 - **Seconds saved:** for a hit, the prefetch's fetch time; for a join, how long the prefetch had already been running.
-- **Waste:** prefetched pages that were never opened (count and bytes). Shown next to savings, so the demo is honest about the cost.
+- **Waste:** prefetched pages that were never opened (count and bytes). They are logged when they expire or when the session ends. Shown next to savings, so the demo is honest about the cost.
+- **Precision:** `claims / (claims + discards)`, the share of settled prefetches that Claude used. Prefetches still cached in a live session are not counted yet.
 - **`/hunch:stats`** prints, for the current session and all time:
   - hit rate, join rate, miss rate;
   - seconds saved;
-  - waste;
+  - prefetch precision and waste;
   - top-1 hit rate and top-3 recall per search (O2);
   - the per-rank confidences and which ranks currently pass `τ`.
 - **Dashboard:** a localhost page that reads the event log and shows the same numbers, live counters, and a per-search timeline (search returned → prefetches → Claude's fetch). Several sessions may run at once: the first process to bind the port serves it, and the rest only write events.

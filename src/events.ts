@@ -2,11 +2,12 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSy
 import { dirname, join } from 'node:path';
 import { hunchHome } from './config.js';
 
-export type EventType = 'search' | 'prefetch_start' | 'prefetch_done' | 'hit' | 'join' | 'miss' | 'discard' | 'preempt';
+export type EventType = 'search' | 'prefetch_start' | 'prefetch_done' | 'hit' | 'join' | 'miss' | 'discard' | 'preempt' | 'claim';
 
 export interface HunchEvent {
   t: number; type: EventType; session: string; searchId?: string; url?: string;
   host?: string; rank?: number | null; ms?: number; bytes?: number; savedMs?: number; status?: number; predicted?: number[];
+  hosts?: string[];
 }
 
 export class EventLog {

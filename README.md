@@ -31,7 +31,9 @@ hunch is inspired by *PASTE: Pattern-Aware Speculative Tool Execution* ([arXiv:2
 | Discard | Unused prefetches expire and are dropped |
 | Confidence | Empirical per-rank open frequency, `(opens + 1) / (searches + 2)` |
 
-Defaults: admit a rank at confidence >= 0.15, at most 5 prefetches per search, ranks 1-3 at 0.3 until 20 searches are recorded.
+Defaults: admit a rank at confidence >= 0.15, at most 5 prefetches per search, ranks 1-2 at 0.3 until 20 searches are recorded.
+
+After that, each rank's open rate is adjusted per site: sites Claude tends to open get a higher confidence, and sites it skips get a lower one.
 
 ## Requirements
 
@@ -52,7 +54,7 @@ hunch is opt-in per project. Nothing is prefetched, and no `web_fetch` tool exis
 |---|---|
 | `/hunch:enable` | Registers the project in `~/.hunch/projects.json` and adds a deny rule for the built-in `WebFetch` to `.claude/settings.local.json` (recorded in the project's `.hunch.json`) |
 | `/hunch:disable` | Unregisters the project and removes only the deny rule hunch added |
-| `/hunch:stats` | Hit, join and miss rates, seconds saved, waste, top-1 / top-3 numbers, per-rank confidence |
+| `/hunch:stats` | Hit, join and miss rates, seconds saved, prefetch precision and waste, top-1 / top-3 numbers, per-rank confidence |
 
 Restart Claude Code after enable or disable.
 

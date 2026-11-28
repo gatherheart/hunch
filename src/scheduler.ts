@@ -63,6 +63,7 @@ export class Scheduler {
   private readonly opened = new Set<string>();
   private readonly running = new Set<Entry>(); // running speculative fetches
   private readonly queue: Queued[] = [];
+  private closed = false;
 
   constructor(d: { cfg: HunchConfig; fetchFn: FetchFn; predictor: Predictor; events: EventLog; sessionId: string; now?: () => number }) {
     this.cfg = d.cfg;
@@ -91,9 +92,12 @@ export class Scheduler {
       for (const r of old.ranks.values()) this.opened.delete(`${old.id}\u0000${r}`);
     }
 
-    this.predictor.recordSearch();
+    const hosts = msg.urls.map(hostOf);
+    this.predictor.recordSearch(hosts);
     const preds = this.predictor.predict(msg.urls);
-    this.emit({ type: 'search', searchId, predicted: preds.map(p => p.rank) });
+    // Logged in likelihood order; utility only orders the queue.
+    const predicted = [...preds].sort((a, b) => b.confidence - a.confidence || a.rank - b.rank).map(p => p.rank);
+    this.emit({ type: 'search', searchId, predicted, hosts });
 
     for (const p of preds) {
       const key = normalizeUrl(p.url);
@@ -119,6 +123,7 @@ export class Scheduler {
 
   // Starts the best eligible queued prefetches while slots are free.
   private pump(): void {
+    if (this.closed) return;
     while (this.running.size < this.cfg.maxConcurrent) {
       let best = -1;
       for (let i = 0; i < this.queue.length; i++) {
@@ -168,7 +173,7 @@ export class Scheduler {
       const key = normalizeUrl(url);
       if (key === null || this.entries.has(key)) continue;
       const host = hostOf(url);
-      const utility = this.predictor.confidence(rank) * this.predictor.expectedFetchMs(host);
+      const utility = this.predictor.confidence(rank, host) * this.predictor.expectedFetchMs(host);
       this.enqueue({ key, url, host, rank, searchId: rec.id, utility });
       return;
     }
@@ -258,14 +263,14 @@ export class Scheduler {
       this.recordOpen(searchId, rank);
 
       if (entry && entry.result && this.fresh(entry)) {
-        entry.claimed = true;
+        this.claim(entry);
         const result = entry.result;
         return this.finish('hit', { result, kind: 'hit', savedMs: result.ms, rank }, searchId, url, host);
       }
 
       if (entry && !entry.result) {
         // In flight (prefetch or another real fetch): join it.
-        entry.claimed = true;
+        this.claim(entry);
         entry.preemptible = false;
         const savedMs = this.now() - entry.startedAt;
         const result = await entry.done;
@@ -301,7 +306,16 @@ export class Scheduler {
     const k = `${searchId}\u0000${rank}`;
     if (this.opened.has(k)) return;
     this.opened.add(k);
-    this.predictor.recordOpen(rank);
+    const url = this.searchRec(searchId)?.urls[rank - 1];
+    this.predictor.recordOpen(rank, url === undefined ? undefined : hostOf(url));
+  }
+
+  // First use of a prefetch is logged once (for precision).
+  private claim(e: Entry): void {
+    if (e.speculative && !e.claimed) {
+      this.emit({ type: 'claim', searchId: e.searchId, url: e.url, host: e.host, rank: e.rank });
+    }
+    e.claimed = true;
   }
 
   // Removes an entry; logs discard if a prefetch was never claimed.
@@ -328,10 +342,24 @@ export class Scheduler {
     const key = normalizeUrl(url);
     const e = key === null ? undefined : this.entries.get(key);
     if (!key || !e || !e.result || !this.fresh(e)) return null;
-    e.claimed = true;
+    this.claim(e);
     const attr = this.attribute(key);
     this.recordOpen(attr?.searchId ?? e.searchId, attr?.rank ?? e.rank);
     return e.result;
+  }
+
+  // On shutdown: log unclaimed prefetches as discards, abort the rest.
+  close(): void {
+    this.closed = true;
+    this.queue.length = 0;
+    for (const e of new Set(this.entries.values())) {
+      this.evict(e);
+      if (!e.result && e.speculative) {
+        e.preempted = true; // silent abort
+        this.running.delete(e);
+        e.controller.abort();
+      }
+    }
   }
 
   sweep(): void {

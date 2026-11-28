@@ -72,6 +72,7 @@ async function main(): Promise<void> {
     if (closing) return;
     closing = true;
     for (const f of watched) unwatchFile(f);
+    try { scheduler.close(); } catch { /* ignore */ }
     try { await channel?.close(); } catch { /* ignore */ }
     try { await syncDashboard(); } catch { /* ignore */ }
     try { await mcp.close(); } catch { /* ignore */ }

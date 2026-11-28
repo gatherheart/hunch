@@ -27,12 +27,14 @@ const finish = (url: string, o: Partial<FetchResult> = {}) => [...calls].reverse
 const has = (type: string, url: string) => events.some(e => e.type === type && e.url === url);
 const flush = () => new Promise(r => setTimeout(r, 0));
 const A4 = ['https://a.com/', 'https://b.com/', 'https://c.com/', 'https://d.com/'];
+// Scheduling tests use three cold-start ranks.
+const CFG = { ...DEFAULTS, coldStartRanks: 3 };
 
 beforeEach(() => {
   t = 1_000_000; calls = []; events = []; appendFails = false;
-  predictor = new Predictor(DEFAULTS);
+  predictor = new Predictor(CFG);
   const log = { append: (e: HunchEvent) => { if (appendFails) throw new Error('disk full'); events.push(e); }, readAll: () => events } as unknown as EventLog;
-  s = new Scheduler({ cfg: DEFAULTS, fetchFn, predictor, events: log, sessionId: 's', now: () => t });
+  s = new Scheduler({ cfg: CFG, fetchFn, predictor, events: log, sessionId: 's', now: () => t });
 });
 
 test('search starts prefetches for predicted ranks', () => {
@@ -146,7 +148,7 @@ test('opens recorded once per (search, rank)', async () => {
   await s.fetchForClaude('https://a.com/');
   await s.fetchForClaude('https://a.com/');
   expect(spy).toHaveBeenCalledTimes(1);
-  expect(spy).toHaveBeenCalledWith(1);
+  expect(spy).toHaveBeenCalledWith(1, 'a.com');
 });
 
 test('rank comes from the most recent search containing the url', async () => {
@@ -250,4 +252,62 @@ test('peekForClaude claims the entry and records the open once', async () => {
   s.sweep();
   expect(events.some(e => e.type === 'discard')).toBe(false);
   expect(s.peekForClaude('https://zzz.com/')).toBeNull();
+});
+
+test('default cold start prefetches ranks 1-2', () => {
+  const log = { append: (e: HunchEvent) => { events.push(e); }, readAll: () => events } as unknown as EventLog;
+  const d = new Scheduler({ cfg: DEFAULTS, fetchFn, predictor: new Predictor(DEFAULTS), events: log, sessionId: 's', now: () => t });
+  d.onSearch(msg(A4));
+  expect(calls.map(c => c.url)).toEqual(['https://a.com/', 'https://b.com/']);
+});
+
+test('search event logs hosts and likelihood order, not utility order', () => {
+  for (let i = 0; i < 20; i++) predictor.recordSearch();
+  for (let i = 0; i < 10; i++) predictor.recordOpen(1);
+  for (let i = 0; i < 5; i++) predictor.recordOpen(2);
+  predictor.recordFetchTime('b.com', 9000); // rank 2 has higher utility
+  predictor.recordFetchTime('a.com', 100);
+  s.onSearch(msg(A4));
+  const se = events.find(e => e.type === 'search')!;
+  expect(se.predicted).toEqual([1, 2]);
+  expect(se.hosts).toEqual(['a.com', 'b.com', 'c.com', 'd.com']);
+  expect(calls[0].url).toBe('https://b.com/'); // queue still by utility
+});
+
+test('claim logged once per prefetch, on hit or join', async () => {
+  s.onSearch(msg(A4));
+  finish('https://a.com/');
+  await flush();
+  await s.fetchForClaude('https://a.com/');
+  await s.fetchForClaude('https://a.com/');
+  const pb = s.fetchForClaude('https://b.com/');
+  finish('https://b.com/');
+  await pb;
+  expect(events.filter(e => e.type === 'claim').map(e => e.url)).toEqual(['https://a.com/', 'https://b.com/']);
+});
+
+test('cache hit on a real fetch is not a claim', async () => {
+  const p = s.fetchForClaude('https://z.com/');
+  finish('https://z.com/');
+  await p;
+  expect((await s.fetchForClaude('https://z.com/')).kind).toBe('hit');
+  expect(events.some(e => e.type === 'claim')).toBe(false);
+});
+
+test('close logs unclaimed prefetches as discards and starts nothing new', async () => {
+  s.onSearch(msg(A4));
+  finish('https://a.com/');
+  finish('https://b.com/');
+  await flush();
+  await s.fetchForClaude('https://a.com/');
+  const before = calls.length;
+  s.close();
+  await flush();
+  expect(has('discard', 'https://b.com/')).toBe(true);
+  expect(has('discard', 'https://a.com/')).toBe(false);
+  expect(calls.find(c => c.url === 'https://c.com/')!.signal.aborted).toBe(true);
+  expect(has('prefetch_done', 'https://c.com/')).toBe(false);
+  s.onSearch(msg(['https://e.com/']));
+  expect(calls.length).toBe(before);
+  expect(s.peek('https://a.com/')).toBeNull();
 });

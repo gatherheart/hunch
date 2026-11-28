@@ -45,7 +45,7 @@ function render(d){
   var t=$('tiles');t.textContent='';
   t.appendChild(tile('hits',a.hits,'hit'));t.appendChild(tile('joins',a.joins,'join'));t.appendChild(tile('misses',a.misses,'miss'));
   t.appendChild(tile('seconds saved',(a.savedMs/1000).toFixed(1)+'s','hit'));
-  t.appendChild(tile('wasted prefetches',a.wasted,'warn'));
+  t.appendChild(tile('prefetch precision',pct(a.precision)));t.appendChild(tile('wasted prefetches',a.wasted,'warn'));
   t.appendChild(tile('top-1 hit rate',pct(a.top1HitRate)));t.appendChild(tile('top-3 recall',pct(a.top3Recall)));
   var r=$('ranks');r.textContent='';
   d.ranks.forEach(function(x){r.appendChild(row([[x.rank],[x.confidence.toFixed(2)],[x.admitted?'yes':'no',x.admitted?'hit':'']]))});

@@ -12,7 +12,7 @@ export interface HunchConfig {
 
 export const DEFAULTS: HunchConfig = {
   enabled: false, tau: 0.15, perSearchBudget: 5,
-  coldStartConfidence: 0.3, coldStartRanks: 3, coldStartSearches: 20,
+  coldStartConfidence: 0.3, coldStartRanks: 2, coldStartSearches: 20,
   maxConcurrent: 4, perHostConcurrent: 2,
   maxBytes: 2 * 1024 * 1024, timeoutMs: 15000, freshnessMs: 600000,
   defaultMaxChars: 20000, dashboardPort: 7337,

@@ -46,3 +46,13 @@ test('formatStats shows both rows and ranks', () => {
   expect(out).toContain('0.30');
   expect(formatStats(null, all, [])).not.toContain('Session');
 });
+
+test('precision = claimed / (claimed + discarded)', () => {
+  const s = computeStats([
+    ev('claim', { url: 'a' }), ev('claim', { url: 'b' }), ev('claim', { url: 'c' }),
+    ev('discard', { bytes: 5 }),
+  ]);
+  expect(s).toMatchObject({ claims: 3, wasted: 1, precision: 0.75 });
+  expect(computeStats([]).precision).toBeNull();
+  expect(formatStats(null, s, [])).toContain('prefetch precision: 75%');
+});
