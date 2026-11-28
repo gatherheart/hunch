@@ -50,19 +50,23 @@ hunch is opt-in per project. Nothing is prefetched, and no `web_fetch` tool exis
 
 | Command | Effect |
 |---|---|
-| `/hunch:enable` | Writes `{"enabled": true}` to `.hunch.json` and adds a deny rule for the built-in `WebFetch` to `.claude/settings.local.json` |
-| `/hunch:disable` | Reverses both changes |
+| `/hunch:enable` | Registers the project in `~/.hunch/projects.json` and adds a deny rule for the built-in `WebFetch` to `.claude/settings.local.json` (recorded in the project's `.hunch.json`) |
+| `/hunch:disable` | Unregisters the project and removes only the deny rule hunch added |
 | `/hunch:stats` | Hit, join and miss rates, seconds saved, waste, top-1 / top-3 numbers, per-rank confidence |
 
 Restart Claude Code after enable or disable.
 
-Dashboard (live counters and a per-search timeline): <http://127.0.0.1:7337/>. The first session to bind the port serves it.
+The opt-in lives in your home directory, not in the project: a `.hunch.json` can be committed or come with a clone, so `enabled` in a project `.hunch.json` is ignored. The project file only holds tuning keys (for example `tau`) and the deny-rule bookkeeping. To enable hunch everywhere, put `{"enabled": true}` in `~/.hunch/config.json`. Config values with the wrong type (for example `"enabled": "false"`) or numbers that aren't positive are ignored, and the default applies.
+
+Dashboard (live counters and recent events): <http://127.0.0.1:7337/>. It runs only while hunch is enabled. The first session to bind the port serves it.
 
 State lives in `~/.hunch` (override with `HUNCH_HOME`). The CLI also works directly: `node dist/cli.js <enable|disable|stats|dashboard> --project <dir>`.
 
 ## Security and privacy
 
-- Speculative fetches go to public addresses only, checked on every redirect and at connect time. Claude's own `web_fetch` calls are not restricted.
+- Speculative fetches go to public addresses only, checked on every redirect and at connect time.
+- Claude's own `web_fetch` calls may reach private addresses when Claude asks for such a URL directly. If the first hop is public, every redirect must also stay public.
+- Claude Code permissions apply per tool, not per domain: allowing `web_fetch` allows it for any URL.
 - No cookies, Authorization or Referer are sent. The User-Agent is fixed. URLs with credentials are rejected for prefetches and stripped otherwise.
 - Nothing fetched is executed or written to disk. Scripts are stripped, non-text content is refused, and responses are capped at 2 MB.
 - Prefetches reveal your IP address and search topic to result sites Claude may never open.

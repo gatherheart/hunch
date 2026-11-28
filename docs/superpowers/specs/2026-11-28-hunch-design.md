@@ -104,11 +104,13 @@ Everything ships in one plugin repo:
 
 - By default the MCP server exposes **no tools**, and the hook does nothing (the project is not enabled).
 - `/hunch:enable` turns `hunch` on for the current project:
-  - writes `{"enabled": true}` to the project's `.hunch.json`;
-  - adds a deny rule for the built-in `WebFetch` to `.claude/settings.local.json`.
-- The server then exposes `web_fetch` (via `tools/list_changed`, or after a restart; see assumption 4).
-- `/hunch:disable` reverses both changes, touching only the entries `hunch` added.
-- A global opt-in (`~/.hunch/config.json`) exists for users who want it everywhere. It's off by default.
+  - registers the project's real path (symlinks resolved) in `~/.hunch/projects.json`, as `{ "<realpath>": true }`;
+  - adds a deny rule for the built-in `WebFetch` to `.claude/settings.local.json`, and records that rule in the project's `.hunch.json` (`managedDenyRules`, `createdDeny`) so `disable` removes only what `hunch` added.
+- The server watches `projects.json` and exposes `web_fetch` (via `tools/list_changed`, or after a restart; see assumption 4). The dashboard runs only while the project is enabled.
+- `/hunch:disable` unregisters the project and removes the deny rule, touching only the entries `hunch` added.
+- A global opt-in (`"enabled": true` in `~/.hunch/config.json`) exists for users who want it everywhere. It's off by default.
+- **Why the opt-in lives in the user's home:** a project's `.hunch.json` can be committed or arrive with a clone, so it must not be able to turn on background fetching. `enabled` in a project `.hunch.json` is ignored. Only the user's own `~/.hunch` (the registry or the global config) enables `hunch`.
+- **Type checks:** every config key, from either file, is used only if its JSON type matches the default's type, and numbers must be finite and greater than 0. Otherwise the default applies. For example `"enabled": "false"` is not `true`, and `"tau": "x"` gives 0.15.
 
 ### 5.3 The `web_fetch` tool
 
@@ -158,7 +160,7 @@ Everything ships in one plugin repo:
   - remove `utm_*` and similar tracking parameters;
   - sort the remaining query parameters;
   - treat a trailing `/` on the path as equivalent.
-- **Real (non-speculative) fetches** to private addresses are allowed, the same as with the built-in tool. Only *speculative* fetches are restricted.
+- **Real (non-speculative) fetches** to private addresses are allowed, the same as with the built-in tool, when Claude asks for a private URL directly. If a real fetch starts at a public host, every redirect hop must also be public, so a public page can't bounce the fetch into the local network.
 
 ### 5.6 Prediction (frequency-based, per PASTE)
 
@@ -189,7 +191,7 @@ PASTE predicts with frequent patterns whose confidence is an empirical frequency
 ### 5.8 Config
 
 `~/.hunch/config.json` (global), merged with `<project>/.hunch.json` (project). Covers:
-- enabled;
+- enabled (global file only; per-project opt-in is `~/.hunch/projects.json`, see §5.2);
 - confidence threshold `τ`, per-search budget, and cold-start confidence;
 - caps, timeouts, and freshness window;
 - dashboard port.
