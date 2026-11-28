@@ -39,5 +39,6 @@
 - [x] **Report precision.** `prefetch precision = claims / (claims + discards)`
   in `/hunch:stats` and the dashboard. This is the direct
   measure of bandwidth waste.
-- [ ] **Measure on real usage.** No real event data exists yet; the benchmark
-  opened every result on purpose, so it measured the mechanism, not prediction.
+- [ ] **Measure on real usage.** Tools exist now (`npm run bench`,
+  `/hunch:replay`, `npm run bench:ab`); what's missing is enough real searches
+  to tune τ and the model ideas above with replay.

@@ -55,6 +55,7 @@ hunch is opt-in per project. Nothing is prefetched, and no `web_fetch` tool exis
 | `/hunch:enable` | Registers the project in `~/.hunch/projects.json` and adds a deny rule for the built-in `WebFetch` to `.claude/settings.local.json` (recorded in the project's `.hunch.json`) |
 | `/hunch:disable` | Unregisters the project and removes only the deny rule hunch added |
 | `/hunch:stats` | Hit, join and miss rates, seconds saved, prefetch precision and waste, top-1 / top-3 numbers, per-rank confidence |
+| `/hunch:replay` | Replays your recorded searches through several model variants and compares precision, recall and top-1 |
 
 Restart Claude Code after enable or disable.
 
@@ -62,7 +63,17 @@ The opt-in lives in your home directory, not in the project: a `.hunch.json` can
 
 Dashboard (live counters and recent events): <http://127.0.0.1:7337/>. It runs only while hunch is enabled. The first session to bind the port serves it.
 
-State lives in `~/.hunch` (override with `HUNCH_HOME`). The CLI also works directly: `node dist/cli.js <enable|disable|stats|dashboard> --project <dir>`.
+State lives in `~/.hunch` (override with `HUNCH_HOME`; keep it short, since socket paths are limited to about 100 bytes). The CLI also works directly: `node dist/cli.js <enable|disable|stats|replay|dashboard> --project <dir>`.
+
+## Benchmarks
+
+| Command | What it measures | Cost |
+|---|---|---|
+| `npm run bench` | Mechanism: hook cost, server startup and memory, prefetched vs. on-demand fetch time on real pages | Free, about 1 minute |
+| `/hunch:replay` (or `node dist/cli.js replay`) | Model quality on your own event log: precision, recall, top-1 for each variant | Free, instant |
+| `npm run bench:ab -- --limit 20` | Real Claude Code sessions with hunch on vs. off (`bench/prompts.json`): task time, fetch latency, plus stats and replay for the "on" arm | Spends API tokens (about $0.10 per run with Sonnet) |
+
+Replay is a fair comparison because Claude never sees prefetching: which results it opens does not depend on the model. In the A/B test, the "off" arm uses the built-in WebFetch, which also summarizes pages with a small model, so task time differs for that reason too, not only fetch speed.
 
 ## Security and privacy
 
