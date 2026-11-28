@@ -20,21 +20,23 @@ Decision: PASS. The MCP server reads `CLAUDE_CODE_SESSION_ID`, and it matches th
 
 ## D3: `CLAUDE_PID` and the MCP parent PID
 
-Evidence: the hook env had `CLAUDE_PID=39343`, and the hook's `ppid` was also 39343. The MCP server's `ppid` was 39343. `CLAUDE_PROJECT_DIR` was set in both hook and MCP env, equal to the project cwd.
+Evidence: the hook env had `CLAUDE_PID` (e.g. 39343), and the hook's `ppid` was the same value. The MCP server's `ppid` was that value too. `CLAUDE_PROJECT_DIR` was set in both hook and MCP env, equal to the project cwd.
 
-Decision: PASS. `CLAUDE_PID` (hook) equals the MCP server's `process.ppid`. Use it as the second (fallback) channel key. Note: only one session was tested, so multi-session isolation is inferred.
+Decision: PASS (single session; concurrent-session isolation unverified). `CLAUDE_PID` (hook) equals the MCP server's `process.ppid`. Use it as the second (fallback) channel key. Note: only one session was tested, so multi-session isolation is inferred.
 
 ## D4: Expansion in command `!` blocks
 
 Evidence: `/spike:probe` printed `root=<absolute plugin dir>` and an empty `proj=`.
 
-Decision: `${CLAUDE_PLUGIN_ROOT}` expands. `$CLAUDE_PROJECT_DIR` does NOT expand (empty) in command `!` blocks. Commands must use `${CLAUDE_PLUGIN_ROOT}` and fall back to `$PWD` (or no project var) instead of `$CLAUDE_PROJECT_DIR`.
+Extra check: a second probe (`pwd=$PWD`), run from the temp project dir, printed `pwd=/var/folders/.../tmp.XXXX`. That is the project cwd, via the `/var` symlink to `/private/var`.
+
+Decision: `${CLAUDE_PLUGIN_ROOT}` expands. `$CLAUDE_PROJECT_DIR` does NOT expand (empty) in command `!` blocks. Commands must use `${CLAUDE_PLUGIN_ROOT}` and use `$PWD` (verified to be the project cwd; may be the `/var` symlink form, not `/private/var`) instead of `$CLAUDE_PROJECT_DIR`.
 
 ## D5: Deny rule for WebFetch
 
 Evidence: with `.claude/settings.local.json` = `{"permissions":{"deny":["WebFetch"]}}`, the prompt "Use the WebFetch tool to fetch https://example.com" was not executed. The model replied that it would use `curl` instead, i.e. the tool was not available to it.
 
-Decision: PASS. A deny rule removes WebFetch from the model's reach. Caveat: this showed "unavailable", not an explicit "denied" message.
+Decision: weak PASS: the model did not call WebFetch and offered curl; no explicit denial captured.
 
 ## D6: `list_changed` without a restart
 
