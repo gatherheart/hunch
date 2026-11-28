@@ -62,3 +62,8 @@ test('a later server error does not crash', async () => {
   spy.mockRestore();
   await s.close();
 });
+
+test.skipIf(process.platform === 'win32')('too-long socket path fails with a clear error', async () => {
+  process.env.HUNCH_HOME = join(dir, 'x'.repeat(80));
+  await expect(serveChannel(['a', 'b'], () => {})).rejects.toThrow(/socket path too long.*shorter HUNCH_HOME/);
+});

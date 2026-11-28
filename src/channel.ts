@@ -4,6 +4,9 @@ import { createConnection, createServer, type Server } from 'node:net';
 import { join } from 'node:path';
 import { hunchHome } from './config.js';
 
+// sun_path limit: 104 bytes on macOS, 108 on Linux (incl. NUL).
+const MAX_SOCKET_PATH = 103;
+
 // Hashed so the path stays short (Unix socket limit ~104 chars).
 export function channelPath(key: string): string {
   const h = createHash('sha1').update(key).digest('hex').slice(0, 16);
@@ -36,6 +39,10 @@ export async function serveChannel(
   try {
     for (const key of keys) {
       const path = channelPath(key);
+      // Longer Unix socket paths are silently truncated by the OS.
+      if (process.platform !== 'win32' && Buffer.byteLength(path) > MAX_SOCKET_PATH) {
+        throw new Error(`socket path too long (${Buffer.byteLength(path)} bytes, max ${MAX_SOCKET_PATH}); use a shorter HUNCH_HOME`);
+      }
       if (process.platform !== 'win32') rmSync(path, { force: true });
       const server = createServer(sock => {
         let buf = '';
