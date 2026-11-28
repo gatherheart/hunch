@@ -4,6 +4,7 @@ import { hunchHome, loadConfig, projectKey, projectsFile } from './config.js';
 import { isDirectRun } from './direct.js';
 import { EventLog } from './events.js';
 import { computeStats, formatStats, rankTable } from './stats.js';
+import { defaultVariants, formatReplay, replay } from './replay.js';
 
 const RULE = 'WebFetch';
 const RESTART = 'Restart Claude Code for this to take effect.';
@@ -111,6 +112,12 @@ function stats(projectDir: string): string {
   return formatStats(session, computeStats(events), rankTable(events, cfg));
 }
 
+// Compares model variants on the recorded log.
+function replayCmd(projectDir: string, file?: string): string {
+  const events = new EventLog(file).readAll();
+  return formatReplay(defaultVariants(loadConfig(projectDir)).map(v => replay(events, v)));
+}
+
 function main(argv: string[]): void {
   try { run(argv); } catch (e) {
     console.log(e instanceof Error ? e.message : String(e));
@@ -125,8 +132,12 @@ function run(argv: string[]): void {
   if (cmd === 'enable') console.log(enable(project));
   else if (cmd === 'disable') console.log(disable(project));
   else if (cmd === 'stats') console.log(stats(project));
+  else if (cmd === 'replay') {
+    const j = argv.indexOf('--events');
+    console.log(replayCmd(project, j >= 0 ? argv[j + 1] : undefined));
+  }
   else if (cmd === 'dashboard') console.log(`http://127.0.0.1:${loadConfig(project).dashboardPort}/`);
-  else { console.error('usage: hunch <enable|disable|stats|dashboard> [--project <dir>]'); process.exitCode = 1; }
+  else { console.error('usage: hunch <enable|disable|stats|replay|dashboard> [--project <dir>] [--events <file>]'); process.exitCode = 1; }
 }
 
 if (isDirectRun(import.meta.url)) main(process.argv.slice(2));
