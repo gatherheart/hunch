@@ -53294,7 +53294,7 @@ var require_dist = __commonJS({
 });
 
 // src/server.ts
-import { watchFile } from "node:fs";
+import { unwatchFile, watchFile } from "node:fs";
 import { join as join4 } from "node:path";
 
 // node_modules/@modelcontextprotocol/sdk/dist/esm/server/stdio.js
@@ -102835,7 +102835,7 @@ function createHunchServer(d) {
     const maxChars = max_chars ?? d.cfg.defaultMaxChars;
     try {
       if (offset > 0) {
-        const cached2 = d.scheduler.peek(url2);
+        const cached2 = d.scheduler.peekForClaude(url2);
         if (cached2) return { content: [{ type: "text", text: formatFetchOutput(cached2, offset, maxChars) }] };
       }
       const o = await d.scheduler.fetchForClaude(url2);
@@ -103243,6 +103243,16 @@ var Scheduler = class {
     const e = key2 === null ? void 0 : this.entries.get(key2);
     return e && e.result && this.fresh(e) ? e.result : null;
   }
+  // Like peek, but counts as Claude reading the page (no later discard).
+  peekForClaude(url2) {
+    const key2 = normalizeUrl(url2);
+    const e = key2 === null ? void 0 : this.entries.get(key2);
+    if (!key2 || !e || !e.result || !this.fresh(e)) return null;
+    e.claimed = true;
+    const attr = this.attribute(key2);
+    this.recordOpen(attr?.searchId ?? e.searchId, attr?.rank ?? e.rank);
+    return e.result;
+  }
   sweep() {
     const stale = /* @__PURE__ */ new Set();
     for (const e of this.entries.values()) if (e.result && !this.fresh(e)) stale.add(e);
@@ -103254,7 +103264,7 @@ var Scheduler = class {
 function isSearchMessage(m) {
   if (!m || typeof m !== "object") return false;
   const o = m;
-  return o.type === "search" && typeof o.sessionId === "string" && Array.isArray(o.urls) && o.urls.every((u) => typeof u === "string");
+  return o.type === "search" && typeof o.sessionId === "string" && Array.isArray(o.urls) && o.urls.length <= 50 && o.urls.every((u) => typeof u === "string");
 }
 async function main() {
   const projectDir = process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
@@ -103272,12 +103282,17 @@ async function main() {
   let enabled = cfg.enabled;
   const { mcp, setEnabled } = createHunchServer({ scheduler, cfg, enabled });
   const keys2 = [process.env.CLAUDE_CODE_SESSION_ID, "pid-" + process.ppid].filter((k) => !!k);
-  await serveChannel(keys2, (msg) => {
-    try {
-      if (enabled && isSearchMessage(msg)) scheduler.onSearch(msg);
-    } catch {
-    }
-  });
+  let channel;
+  try {
+    channel = await serveChannel(keys2, (msg) => {
+      try {
+        if (enabled && isSearchMessage(msg)) scheduler.onSearch(msg);
+      } catch {
+      }
+    });
+  } catch (e) {
+    console.error("hunch: prefetch channel unavailable:", e instanceof Error ? e.message : e);
+  }
   const refresh = () => {
     try {
       const on = loadConfig(projectDir).enabled;
@@ -103287,8 +103302,27 @@ async function main() {
     } catch {
     }
   };
-  watchFile(join4(projectDir, ".hunch.json"), { interval: 2e3 }, refresh);
-  watchFile(join4(hunchHome(), "config.json"), { interval: 2e3 }, refresh);
+  const watched = [join4(projectDir, ".hunch.json"), join4(hunchHome(), "config.json")];
+  for (const f of watched) watchFile(f, { persistent: false, interval: 2e3 }, refresh);
+  let closing = false;
+  const shutdown = async () => {
+    if (closing) return;
+    closing = true;
+    for (const f of watched) unwatchFile(f);
+    try {
+      await channel?.close();
+    } catch {
+    }
+    try {
+      await mcp.close();
+    } catch {
+    }
+    process.exit(0);
+  };
+  process.stdin.on("end", shutdown);
+  process.stdin.on("close", shutdown);
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
   setInterval(() => {
     try {
       scheduler.sweep();
@@ -103297,7 +103331,10 @@ async function main() {
   }, 6e4).unref();
   await mcp.connect(new StdioServerTransport());
 }
-main().catch(() => process.exit(1));
+main().catch((err) => {
+  console.error("hunch: server failed:", err instanceof Error ? err.message : err);
+  process.exit(1);
+});
 /*! Bundled license information:
 
 undici/lib/web/fetch/body.js:

@@ -1,4 +1,4 @@
-import { watchFile } from 'node:fs';
+import { unwatchFile, watchFile } from 'node:fs';
 import { join } from 'node:path';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { serveChannel } from './channel.js';
@@ -14,7 +14,7 @@ function isSearchMessage(m: unknown): m is SearchMessage {
   if (!m || typeof m !== 'object') return false;
   const o = m as Record<string, unknown>;
   return o.type === 'search' && typeof o.sessionId === 'string'
-    && Array.isArray(o.urls) && o.urls.every(u => typeof u === 'string');
+    && Array.isArray(o.urls) && o.urls.length <= 50 && o.urls.every(u => typeof u === 'string');
 }
 
 async function main(): Promise<void> {
@@ -33,11 +33,16 @@ async function main(): Promise<void> {
   const { mcp, setEnabled } = createHunchServer({ scheduler, cfg, enabled });
 
   const keys = [process.env.CLAUDE_CODE_SESSION_ID, 'pid-' + process.ppid].filter((k): k is string => !!k);
-  await serveChannel(keys, msg => {
-    try {
-      if (enabled && isSearchMessage(msg)) scheduler.onSearch(msg);
-    } catch { /* ignore */ }
-  });
+  let channel: { close(): Promise<void> } | undefined;
+  try {
+    channel = await serveChannel(keys, msg => {
+      try {
+        if (enabled && isSearchMessage(msg)) scheduler.onSearch(msg);
+      } catch { /* ignore */ }
+    });
+  } catch (e) {
+    console.error('hunch: prefetch channel unavailable:', e instanceof Error ? e.message : e);
+  }
 
   const refresh = () => {
     try {
@@ -47,12 +52,29 @@ async function main(): Promise<void> {
       setEnabled(on);
     } catch { /* ignore */ }
   };
-  watchFile(join(projectDir, '.hunch.json'), { interval: 2000 }, refresh);
-  watchFile(join(hunchHome(), 'config.json'), { interval: 2000 }, refresh);
+  const watched = [join(projectDir, '.hunch.json'), join(hunchHome(), 'config.json')];
+  for (const f of watched) watchFile(f, { persistent: false, interval: 2000 }, refresh);
+
+  let closing = false;
+  const shutdown = async () => {
+    if (closing) return;
+    closing = true;
+    for (const f of watched) unwatchFile(f);
+    try { await channel?.close(); } catch { /* ignore */ }
+    try { await mcp.close(); } catch { /* ignore */ }
+    process.exit(0);
+  };
+  process.stdin.on('end', shutdown);
+  process.stdin.on('close', shutdown);
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
 
   setInterval(() => { try { scheduler.sweep(); } catch { /* ignore */ } }, 60_000).unref();
 
   await mcp.connect(new StdioServerTransport());
 }
 
-main().catch(() => process.exit(1));
+main().catch(err => {
+  console.error('hunch: server failed:', err instanceof Error ? err.message : err);
+  process.exit(1);
+});

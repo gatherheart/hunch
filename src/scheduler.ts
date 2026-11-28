@@ -323,6 +323,17 @@ export class Scheduler {
     return e && e.result && this.fresh(e) ? e.result : null;
   }
 
+  // Like peek, but counts as Claude reading the page (no later discard).
+  peekForClaude(url: string): FetchResult | null {
+    const key = normalizeUrl(url);
+    const e = key === null ? undefined : this.entries.get(key);
+    if (!key || !e || !e.result || !this.fresh(e)) return null;
+    e.claimed = true;
+    const attr = this.attribute(key);
+    this.recordOpen(attr?.searchId ?? e.searchId, attr?.rank ?? e.rank);
+    return e.result;
+  }
+
   sweep(): void {
     const stale = new Set<Entry>();
     for (const e of this.entries.values()) if (e.result && !this.fresh(e)) stale.add(e);

@@ -41,7 +41,7 @@ export function createHunchServer(d: { scheduler: Scheduler; cfg: HunchConfig; e
     const maxChars = max_chars ?? d.cfg.defaultMaxChars;
     try {
       if (offset > 0) {
-        const cached = d.scheduler.peek(url);
+        const cached = d.scheduler.peekForClaude(url);
         if (cached) return { content: [{ type: 'text' as const, text: formatFetchOutput(cached, offset, maxChars) }] };
       }
       const o = await d.scheduler.fetchForClaude(url);

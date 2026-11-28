@@ -236,3 +236,17 @@ test('failed prefetch logs prefetch_done with ms and no bytes', async () => {
   expect(e.ms).toBe(50);
   expect(e.bytes).toBeUndefined();
 });
+
+test('peekForClaude claims the entry and records the open once', async () => {
+  const spy = vi.spyOn(predictor, 'recordOpen');
+  s.onSearch(msg(A4));
+  finish('https://a.com/');
+  await flush();
+  expect(s.peekForClaude('https://a.com/')).not.toBeNull();
+  expect(s.peekForClaude('https://a.com/')).not.toBeNull();
+  expect(spy).toHaveBeenCalledTimes(1);
+  t += DEFAULTS.freshnessMs + 1;
+  s.sweep();
+  expect(events.some(e => e.type === 'discard')).toBe(false);
+  expect(s.peekForClaude('https://zzz.com/')).toBeNull();
+});
