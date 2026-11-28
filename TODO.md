@@ -2,13 +2,9 @@
 
 ## Performance
 
-- [ ] **Move HTML → Markdown conversion off the main thread.**
-  Conversion runs synchronously on the server's event loop. A page just under
-  the 50k-tag bound took 1.2 s in the benchmark (real pages: 5–736 ms; Node's
-  `fs` docs page: 736 ms). Every `web_fetch` call — including cache hits —
-  waits while a background prefetch is being converted.
-  Fix: run `htmlToMarkdown` in a `worker_threads` pool (size 1–2), with a
-  per-page time limit that falls back to the plain-text extractor.
+- [x] **Move HTML → Markdown conversion off the main thread.** A pool of 2
+  worker threads with a 5 s per-page limit (plain-text fallback). Cache hits
+  during a heavy conversion: max 645 ms → 5 ms.
 
 ## Prediction model
 

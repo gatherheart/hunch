@@ -7,6 +7,7 @@ import { dashboardSwitch, startDashboard } from './dashboard.js';
 import { EventLog } from './events.js';
 import { fetchPage } from './fetcher.js';
 import { createHunchServer } from './mcpServer.js';
+import { createConvertPool } from './convertPool.js';
 import { Predictor } from './predictor.js';
 import { Scheduler } from './scheduler.js';
 import { rankTable } from './stats.js';
@@ -28,11 +29,12 @@ async function main(): Promise<void> {
   const cfg = loadConfig(projectDir);
   const sessionId = process.env.CLAUDE_CODE_SESSION_ID ?? 'pid-' + process.pid;
 
+  const pool = createConvertPool();
   const events = new EventLog();
   const predictor = Predictor.fromEvents(events.readAll(), cfg);
   const scheduler = new Scheduler({
     cfg, predictor, events, sessionId,
-    fetchFn: (url, o) => fetchPage(url, { guard: o.speculative, signal: o.signal, maxBytes: cfg.maxBytes, timeoutMs: cfg.timeoutMs }),
+    fetchFn: (url, o) => fetchPage(url, { guard: o.speculative, signal: o.signal, maxBytes: cfg.maxBytes, timeoutMs: cfg.timeoutMs, convert: pool.convert }),
   });
 
   let enabled = cfg.enabled;
@@ -73,6 +75,7 @@ async function main(): Promise<void> {
     closing = true;
     for (const f of watched) unwatchFile(f);
     try { scheduler.close(); } catch { /* ignore */ }
+    try { await pool.close(); } catch { /* ignore */ }
     try { await channel?.close(); } catch { /* ignore */ }
     try { await syncDashboard(); } catch { /* ignore */ }
     try { await mcp.close(); } catch { /* ignore */ }

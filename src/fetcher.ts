@@ -1,5 +1,6 @@
 import { fetch } from 'undici';
 import { htmlToMarkdown } from './extract.js';
+import type { ConvertFn } from './convertPool.js';
 import { isIP } from 'node:net';
 import { assertHopAllowed, guardedDispatcher, isPublicAddress } from './netguard.js';
 
@@ -18,6 +19,7 @@ export interface FetchOptions {
   signal?: AbortSignal;
   maxBytes: number;
   timeoutMs: number;
+  convert?: ConvertFn; // HTML to Markdown; inline by default
 }
 
 const MAX_REDIRECTS = 5;
@@ -123,12 +125,14 @@ export async function fetchPage(url: string, opts: FetchOptions): Promise<FetchR
       }
       const text = decodeBody(Buffer.concat(chunks), rawType, isHtml);
       const finalUrl = current.href;
+      const markdown = !isHtml ? text
+        : opts.convert ? await opts.convert(text, finalUrl, signal) : htmlToMarkdown(text, finalUrl);
       return {
         requestedUrl: url,
         finalUrl,
         status: res.status,
         contentType,
-        markdown: isHtml ? htmlToMarkdown(text, finalUrl) : text,
+        markdown,
         bytes,
         ms: Date.now() - start,
         truncated,
