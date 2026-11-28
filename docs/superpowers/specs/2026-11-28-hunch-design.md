@@ -16,11 +16,27 @@ Two goals:
 
 The plugin will be **published on GitHub** for anyone to install. It needs **no API key and adds no cost**: searches still go through Claude Code's built-in WebSearch.
 
+### 1.1 Objectives (derived from PASTE)
+
+Each objective maps a PASTE objective to hunch. Targets are our calls. The paper's numbers come from a different setting and are shown for reference only.
+
+| # | PASTE objective | hunch objective | Metric | Target |
+|---|---|---|---|---|
+| O1 | Hide tool latency by running predicted calls while the LLM is thinking | Fetch likely result pages while Claude reads the search results | Exposed fetch time per `web_fetch` that follows a search (wall time Claude waits) | ≥ 50% lower than without hunch (paper: tool latency up to 55.2% lower on average) |
+| O2 | Pattern-aware prediction: frequent event contexts with validated argument mappers and empirical confidence | Frequency-based rank patterns `WebSearch(ok) → web_fetch(result_index(i))`, plus the fallback pattern after a failed fetch | Top-1 hit rate and top-3 recall per search | Report both (paper: top-1 up to 27.8%, top-3 recall up to 43.9%) |
+| O3 | Speculative results are never exposed unless the LLM makes a matching call | Serve only on an exact normalized-URL match within the freshness window | Wrong or stale pages served | 0 |
+| O4 | Speculative work never slows authoritative work (preemption, budget) | Real `web_fetch` calls always go first and preempt prefetches | Added latency on misses | ≤ 50 ms at p95 |
+| O5 | Only safe calls are speculated | Prefetch only read-only GETs to public addresses | Speculative requests to private addresses | 0 (paper: 602 side-effecting speculative actions out of 20k+, all blocked) |
+| O6 | Low overhead | A light hook and predictor | Hook run time; predictor time; memory | Hook < 100 ms; predictor < 10 ms; MCP server < 150 MB (paper: < 100 ms, ~250 MB) |
+| O7 | Bounded waste on mispredictions | Track and limit unused prefetches | Wasted prefetches per search; bytes | Reported on the dashboard; budget-capped |
+
+Paper objectives that are **out of scope**: LLM-side co-scheduling (we don't control the model server) and end-to-end task completion time across benchmarks (we report per-fetch latency instead).
+
 ## 2. Goals, non-goals, anti-goals
 
 **Goals**
 - An MCP tool `web_fetch` that replaces Claude Code's built-in WebFetch, **only when the user opts in**.
-- An after-tool hook on the built-in **WebSearch**. It reads the ranked result URLs and starts background fetches of the top-k.
+- An after-tool hook on the built-in **WebSearch**. It reads the ranked result URLs and starts background fetches of the ranks that pass frequency-based admission (§5.6).
 - Serve a matching `web_fetch` from the cache. If the fetch is still running, wait for it instead of starting a duplicate.
 - Learn from the plugin's own history (which result ranks Claude actually opens) and adapt k.
 - Show stats in a local dashboard and through a slash command.
@@ -119,16 +135,16 @@ Everything ships in one plugin repo:
 
 | PASTE concept | In `hunch` |
 |---|---|
-| Pattern | `WebSearch(ok) → web_fetch(result_index(i))` for the top-k ranks |
+| Pattern | `WebSearch(ok) → web_fetch(result_index(i))` for each rank `i` that passes admission |
 | Fallback pattern | `web_fetch(error)` on rank i → prefetch the next not-yet-fetched rank |
 | Admission | Read-only tool; public http(s) URL; within budget |
 | Promotion | Claude's `web_fetch` joins an in-flight prefetch |
 | Discard | Unused prefetches expire and are dropped |
-| Confidence | Learned per-rank open probability (§5.6) |
+| Confidence | Empirical per-rank open frequency (§5.6) |
 
 **Rules**
 - **Trigger:** right after the built-in WebSearch returns, via the hook. This is the start of Claude's next thinking turn: act while thinking.
-- **Candidates:** ranks 1..k from that search, skipping URLs already cached or in flight.
+- **Candidates:** ranks from that search admitted by §5.6, skipping URLs already cached or in flight.
 - **Admission:**
   - http/https only;
   - the host resolves to a public address (no loopback, private, link-local, or metadata ranges), checked after DNS resolution and after every redirect;
@@ -144,14 +160,18 @@ Everything ships in one plugin repo:
   - treat a trailing `/` on the path as equivalent.
 - **Real (non-speculative) fetches** to private addresses are allowed, the same as with the built-in tool. Only *speculative* fetches are restricted.
 
-### 5.6 Learning k
+### 5.6 Prediction (frequency-based, per PASTE)
 
-- Every `web_fetch` is matched to the most recent search in the same session that listed its URL, and the event records which rank was opened.
-- Per-rank open probability: `p(rank) = (opens(rank) + 1) / (searches + 2)`.
-- **Adaptive k** = the smallest k whose ranks cover at least 80% of historical opens, bounded to 1..5.
-  - Defaults to k = 3 until 20 searches have been recorded.
-  - Ranks with `p < 0.1` are skipped once enough data exists.
-- Stretch goal (not required for v1): per-domain open rates. Domains Claude rarely opens get lower priority.
+PASTE predicts with frequent patterns whose confidence is an empirical frequency from past traces. hunch applies this to search results. Each rank `i` is its own pattern, `WebSearch(ok) → web_fetch(result_index(i))`, with its own confidence.
+
+- **Counting:** every `web_fetch` is matched to the most recent search in the same session that listed its URL, and the event records which rank was opened.
+- **Confidence:** `confidence(i) = (opens(i) + 1) / (searches + 2)`, the smoothed empirical frequency of Claude opening rank `i` after a search.
+- **Admission:** rank `i` is admitted if `confidence(i) ≥ τ` (default `τ = 0.15`).
+- **Ordering:** admitted ranks are ordered greedily by `utility(i) = confidence(i) × expected_fetch_time(i)`. Expected fetch time comes from history (per domain if known, otherwise a global average).
+- **Budget:** at most 5 speculative fetches per search (default), within the concurrency caps in §5.5. The effective k is however many ranks pass admission and fit the budget. It is not a fixed number.
+- **Cold start:** seed patterns for ranks 1–3 start at a default confidence (0.3). As in PASTE, operator-written patterns go through the same rules, and real counts take over as data accumulates.
+- **Fallback pattern:** after a failed `web_fetch` on rank `i`, the next not-yet-fetched rank is admitted regardless of `τ`, within budget.
+- **Not from the paper (possible later extension):** per-domain open frequencies as an extra factor. Content-relevance heuristics such as query–title matching are deliberately excluded.
 
 ### 5.7 Stats and dashboard
 
@@ -162,14 +182,15 @@ Everything ships in one plugin repo:
   - hit rate, join rate, miss rate;
   - seconds saved;
   - waste;
-  - the per-rank open probabilities and current k.
+  - top-1 hit rate and top-3 recall per search (O2);
+  - the per-rank confidences and which ranks currently pass `τ`.
 - **Dashboard:** a localhost page that reads the event log and shows the same numbers, live counters, and a per-search timeline (search returned → prefetches → Claude's fetch). Several sessions may run at once: the first process to bind the port serves it, and the rest only write events.
 
 ### 5.8 Config
 
 `~/.hunch/config.json` (global), merged with `<project>/.hunch.json` (project). Covers:
 - enabled;
-- k bounds and coverage target;
+- confidence threshold `τ`, per-search budget, and cold-start confidence;
 - caps, timeouts, and freshness window;
 - dashboard port.
 
@@ -179,6 +200,7 @@ Everything ships in one plugin repo:
 - The official MCP TypeScript SDK.
 - A readability-style extractor plus an HTML → Markdown converter.
 - No native dependencies, for easy cross-platform installation.
+- Code comments: simple and short only. No long explanatory blocks.
 
 ## 6. Success criteria
 
@@ -202,4 +224,5 @@ Everything ships in one plugin repo:
 ## 8. Open items for the user (before publishing, not before building)
 
 - Open-source license for the repo.
-- GitHub owner/repo name.
+
+Repository: https://github.com/gatherheart/hunch
