@@ -1,0 +1,2 @@
+{ "name": "hunch", "version": "0.1.0", "description": "Speculative web fetch for Claude Code, inspired by PASTE (arXiv:2603.18897)",
+  "repository": "https://github.com/gatherheart/hunch" }

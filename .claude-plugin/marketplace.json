@@ -1,0 +1,2 @@
+{ "name": "hunch", "owner": { "name": "gatherheart" },
+  "plugins": [ { "name": "hunch", "source": "./", "description": "Speculative web fetch for Claude Code" } ] }
