@@ -73,6 +73,8 @@ State lives in `~/.hunch` (override with `HUNCH_HOME`; keep it short, since sock
 | `/hunch:replay` (or `node dist/cli.js replay`) | Model quality on your own event log: precision, recall, top-1 for each variant | Free, instant |
 | `npm run bench:ab -- --limit 20` | Real Claude Code sessions with hunch on vs. off (`bench/prompts.json`): task time, fetch latency, plus stats and replay for the "on" arm | Spends API tokens (about $0.10 per run with Sonnet) |
 
+Results from 2026-11-29 are in [docs/benchmark.md](docs/benchmark.md).
+
 Replay is a fair comparison because Claude never sees prefetching: which results it opens does not depend on the model. In the A/B test, the "off" arm uses the built-in WebFetch, which also summarizes pages with a small model, so task time differs for that reason too, not only fetch speed.
 
 ## Security and privacy
