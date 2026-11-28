@@ -1,0 +1,62 @@
+# How hunch works
+
+## Flow
+
+1. Claude runs the built-in WebSearch.
+2. A `PostToolUse` hook on WebSearch reads the ranked result URLs and sends them to the session's MCP server over a local socket.
+3. The server predicts which ranks Claude is likely to open and prefetches them in the background, converting each page to Markdown.
+4. When Claude calls `web_fetch`, the server answers from the cache. It only uses an exact normalized-URL match from the last 10 minutes. If the prefetch is still running, the call joins it. Otherwise it fetches the page normally.
+
+Each result ends with a trailer such as `[hunch] prefetched — saved 2.4s` or `[hunch] joined in-flight prefetch — saved 1.1s`.
+
+## Scheduler
+
+- **Hit / join / miss:** the page is served from the cache, the call waits on a prefetch that is still running, or the page is fetched normally.
+- **Priority:** Claude's own fetches always go first and can preempt prefetches.
+- **Limits:** 4 concurrent fetches per session and 2 per host. Responses are capped at 2 MB with a 15 s timeout.
+- **Freshness:** cached pages expire after 10 minutes. Unused ones are logged as waste when they expire or when the session ends.
+- **Redirects:** a redirected page is cached under its final URL too.
+
+## Prediction
+
+Each search result rank `i` is a pattern, `WebSearch(ok) → web_fetch(result_index(i))`, with its own confidence learned from history.
+
+- **Rank rate:** `rate(i) = (opens(i) + 1) / (searches + 2)`, the smoothed share of searches in which Claude opened rank `i`.
+- **Host lift:** `lift(h) = (opens(h) + 5) / (expected(h) + 5)`. `expected(h)` adds `rate(i)` each time host `h` appears at rank `i`. Sites Claude favors get a lift above 1, and sites it skips get one below 1. The prior of 5 keeps rarely seen hosts near 1.
+- **Confidence:** `min(1, rate(i) × lift(host))`.
+- **Admission:** a rank is prefetched when its confidence is at least τ (0.15), up to 5 per search. Admitted ranks are queued by `confidence × expected fetch time`.
+- **Cold start:** for the first 20 searches, ranks 1–2 are prefetched at confidence 0.3, without host lift.
+- **Fallback:** if a fetch of rank `i` fails, the next unfetched rank is admitted regardless of τ.
+
+The host lift is hunch's own extension. PASTE's patterns have no per-argument factor.
+
+## Mapping to PASTE
+
+| PASTE concept | In hunch |
+|---|---|
+| Pattern | `WebSearch(ok) → web_fetch(result_index(i))` for each admitted rank |
+| Fallback pattern | `web_fetch(error)` on rank `i` → prefetch the next unfetched rank |
+| Admission | Read-only tool, public http(s) URL, within budget |
+| Promotion | Claude's `web_fetch` joins an in-flight prefetch |
+| Discard | Unused prefetches expire and are dropped |
+| Confidence | Empirical per-rank open frequency, adjusted per host |
+
+## Metrics
+
+| Metric | Meaning |
+|---|---|
+| Hit / join / miss rate | Share of `web_fetch` calls served from the cache, joined in flight, or fetched normally |
+| Seconds saved | For a hit, the prefetch's fetch time. For a join, how long the prefetch had already run. |
+| Prefetch precision | `used / (used + wasted)`: share of finished prefetches Claude actually opened |
+| Top-1 hit rate | Share of searches where the most likely predicted rank was opened |
+| Top-3 recall | Share of opened ranks that were among the top 3 predictions |
+
+Events are logged to `~/.hunch/events.jsonl` (rotated at 10 MB).
+
+## Known limits
+
+- The built-in WebSearch result format is undocumented and may change. If parsing fails, hunch just doesn't prefetch; `web_fetch` still works.
+- PDFs are unsupported.
+- HTML → Markdown conversion runs on the server's main thread, so a very large page can delay other requests (see [TODO.md](../TODO.md)).
+- Restart Claude Code after enable or disable (live tool-list refresh is unverified).
+- `disable` removes the `WebFetch` deny rule hunch added, even if you later add the same rule yourself.
