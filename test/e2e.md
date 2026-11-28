@@ -18,7 +18,8 @@ Date: 2026-11-28. Claude Code via `claude -p --plugin-dir <repo>`, fresh temp pr
 ## Results
 
 - Build, 180 tests, typecheck: pass.
-- Hook timing (fixture project not enabled, so it exits early): 0.02 s real on each of 5 runs, exit 0, no output. The enabled-project hook path was exercised by the live run below (no timing taken).
+- Hook timing (fixture project not enabled, so it exits early): 0.02 s real on each of 5 runs, exit 0, no output. 
+- Hook timing, enabled project (`enable --project <tmp>`, fixture `cwd` set to it, temp `HUNCH_HOME`, no server listening): 0.02 s real on each of 5 runs, exit 0, no output. This is the full path to a failed channel connect. With a slow server the worst case is bounded by the 300 ms channel timeout (plus the 1 s hook timeout in `hooks.json`).
 - Enabled run:
   - Reply: a one-sentence summary of the MCP specification (draft page).
   - Events in `events.jsonl`: `search` (predicted ranks 1,2,3), 3x `prefetch_start`, 3x `prefetch_done` (109-357 ms, status 200), 1x `hit` (rank 1, saved 249 ms). No `join` this time.

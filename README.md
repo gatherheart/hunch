@@ -35,7 +35,7 @@ Defaults: admit a rank at confidence >= 0.15, at most 5 prefetches per search, r
 
 ## Requirements
 
-Node >= 20.3.
+Node >= 20.3 (needed for `AbortSignal.any`).
 
 ## Install
 
