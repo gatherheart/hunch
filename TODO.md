@@ -6,6 +6,16 @@
   worker threads with a 5 s per-page limit (plain-text fallback). Cache hits
   during a heavy conversion: max 645 ms → 5 ms.
 
+- [ ] **Share the cache across sessions.** Each session's server keeps its own
+  in-memory cache, so two sessions that open the same page fetch it twice.
+  Options: a shared on-disk cache under `~/.hunch/cache` keyed by normalized
+  URL, or one shared daemon instead of one server per session. To decide:
+  - Pages would then be written to disk (today nothing fetched is), so the
+    security docs change; keep the directory 0700 and cap its size (LRU).
+  - Joining an in-flight fetch across processes needs a lock or a daemon.
+  - Atomic writes (temp file + rename) and the 10-minute freshness rule.
+  - Stats must still credit hits to the session that opened the page.
+
 ## Prediction model
 
 - [ ] **Cut unopened prefetches further (bandwidth waste).**
