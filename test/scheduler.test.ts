@@ -320,3 +320,18 @@ test('onSearch returns predictions most likely first; hinted is logged only when
   s.onSearch(msg(['https://x.com/']), { hinted: true });
   expect(events.filter(e => e.type === 'search')[1].hinted).toBe(true);
 });
+
+test('prefetch off: predictions are logged, nothing is fetched, misses still work', async () => {
+  const log = { append: (e: HunchEvent) => { events.push(e); }, readAll: () => events } as unknown as EventLog;
+  const off = new Scheduler({ cfg: { ...CFG, prefetch: false }, fetchFn, predictor: new Predictor(CFG), events: log, sessionId: 's', now: () => t });
+  const r = off.onSearch(msg(A4));
+  expect(r.predicted.map(p => p.rank)).toEqual([1, 2, 3]);
+  expect(calls).toHaveLength(0);
+  expect(events.find(e => e.type === 'search')!.predicted).toEqual([1, 2, 3]);
+  const p = off.fetchForClaude('https://a.com/');
+  calls[0].reject(new Error('boom')); // a failed real fetch must not start a fallback prefetch
+  await expect(p).rejects.toThrow('boom');
+  await flush();
+  expect(calls).toHaveLength(1);
+  expect(events.some(e => e.type === 'miss')).toBe(false);
+});

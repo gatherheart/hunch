@@ -47,8 +47,9 @@ async function main(): Promise<void> {
     channel = await serveChannel(keys, msg => {
       try {
         if (enabled && isSearchMessage(msg)) {
-          const r = scheduler.onSearch(msg, { hinted: cfg.hint });
-          if (cfg.hint && r.predicted.length) return { hint: formatHint(r.predicted) };
+          const hint = cfg.hint && cfg.prefetch;
+          const r = scheduler.onSearch(msg, { hinted: hint });
+          if (hint && r.predicted.length) return { hint: formatHint(r.predicted) };
         }
       } catch { /* ignore */ }
       return undefined;

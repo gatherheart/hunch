@@ -8,7 +8,7 @@ export interface HunchConfig {
   maxConcurrent: number; perHostConcurrent: number;
   maxBytes: number; timeoutMs: number; freshnessMs: number;
   defaultMaxChars: number; dashboardPort: number;
-  hint: boolean;
+  hint: boolean; prefetch: boolean;
 }
 
 export const DEFAULTS: HunchConfig = {
@@ -17,7 +17,7 @@ export const DEFAULTS: HunchConfig = {
   maxConcurrent: 4, perHostConcurrent: 2,
   maxBytes: 2 * 1024 * 1024, timeoutMs: 15000, freshnessMs: 600000,
   defaultMaxChars: 20000, dashboardPort: 7337,
-  hint: false,
+  hint: false, prefetch: true,
 };
 
 export function hunchHome(): string {

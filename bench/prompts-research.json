@@ -1,0 +1,14 @@
+[
+  "Compare how PostgreSQL and MySQL (InnoDB) implement MVCC. Where does each keep old row versions, and how are they cleaned up?",
+  "Compare HTTP/2 and HTTP/3 head-of-line blocking. What does each solve, and what remains?",
+  "How do Kubernetes liveness, readiness and startup probes differ, and what goes wrong when a liveness probe is misconfigured?",
+  "Compare the garbage collectors G1 and ZGC in recent JDKs: design goals, pause times, and when to choose each.",
+  "How do Rust's async runtimes Tokio and async-std differ in scheduling and ecosystem, and what is the status of async-std today?",
+  "Compare SQLite WAL mode with the rollback journal: concurrency, durability, and when WAL is a bad fit.",
+  "What are the differences between OAuth 2.0 PKCE and the implicit flow, and why do current guidelines discourage the implicit flow?",
+  "Compare Redis persistence options RDB and AOF: data-loss window, performance, and recommended production setup.",
+  "How do Python's asyncio TaskGroup and gather differ in error handling and cancellation?",
+  "Compare Kafka's and RabbitMQ's delivery guarantees, and how each supports exactly-once processing.",
+  "How do CSS container queries differ from media queries, and what is current browser support?",
+  "Compare gRPC and REST over HTTP/JSON for internal service APIs: performance, tooling, and browser support."
+]

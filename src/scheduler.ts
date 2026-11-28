@@ -100,7 +100,9 @@ export class Scheduler {
     const likely = [...preds].sort((a, b) => b.confidence - a.confidence || a.rank - b.rank);
     this.emit({ type: 'search', searchId, predicted: likely.map(p => p.rank), hosts, ...(o.hinted && likely.length ? { hinted: true } : {}) });
 
-    for (const p of preds) {
+    // prefetch off (A/B baseline): predictions are logged, nothing is fetched.
+    const fetchable = this.cfg.prefetch ? preds : [];
+    for (const p of fetchable) {
       const key = normalizeUrl(p.url);
       if (key === null) continue;
       const existing = this.entries.get(key);
@@ -165,7 +167,7 @@ export class Scheduler {
   // After a failure, admit the next unstarted rank of the search, ignoring tau.
   private fallback(searchId: string | undefined, failedRank: number): void {
     const rec = searchId === undefined ? undefined : this.searchRec(searchId);
-    if (!rec) return;
+    if (!rec || !this.cfg.prefetch) return;
     rec.tried.add(failedRank);
     if (rec.started.size + rec.queued.size >= this.cfg.perSearchBudget) return;
     for (let rank = 1; rank <= rec.urls.length; rank++) {
