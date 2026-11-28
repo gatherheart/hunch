@@ -244,6 +244,13 @@ function formatStats(session, all, ranks) {
   }
   return lines.join("\n");
 }
+function rankTable(events, cfg) {
+  const predictor = Predictor.fromEvents(events, cfg);
+  return [1, 2, 3, 4, 5].map((rank) => {
+    const confidence = predictor.confidence(rank);
+    return { rank, confidence, admitted: confidence >= cfg.tau };
+  });
+}
 
 // src/cli.ts
 var RULE = "WebFetch";
@@ -325,12 +332,7 @@ function stats(projectDir) {
   const events = new EventLog().readAll();
   const sid = process.env.CLAUDE_CODE_SESSION_ID;
   const session = sid ? computeStats(events, sid) : null;
-  const predictor = Predictor.fromEvents(events, cfg);
-  const ranks = [1, 2, 3, 4, 5].map((rank) => {
-    const confidence = predictor.confidence(rank);
-    return { rank, confidence, admitted: confidence >= cfg.tau };
-  });
-  return formatStats(session, computeStats(events), ranks);
+  return formatStats(session, computeStats(events), rankTable(events, cfg));
 }
 function main(argv) {
   try {

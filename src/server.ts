@@ -3,11 +3,13 @@ import { join } from 'node:path';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { serveChannel } from './channel.js';
 import { hunchHome, loadConfig } from './config.js';
+import { startDashboard } from './dashboard.js';
 import { EventLog } from './events.js';
 import { fetchPage } from './fetcher.js';
 import { createHunchServer } from './mcpServer.js';
 import { Predictor } from './predictor.js';
 import { Scheduler } from './scheduler.js';
+import { rankTable } from './stats.js';
 import type { SearchMessage } from './types.js';
 
 function isSearchMessage(m: unknown): m is SearchMessage {
@@ -55,12 +57,14 @@ async function main(): Promise<void> {
   const watched = [join(projectDir, '.hunch.json'), join(hunchHome(), 'config.json')];
   for (const f of watched) watchFile(f, { persistent: false, interval: 2000 }, refresh);
 
+  let dashboard: { close(): Promise<void> } | null = null;
   let closing = false;
   const shutdown = async () => {
     if (closing) return;
     closing = true;
     for (const f of watched) unwatchFile(f);
     try { await channel?.close(); } catch { /* ignore */ }
+    try { await dashboard?.close(); } catch { /* ignore */ }
     try { await mcp.close(); } catch { /* ignore */ }
     process.exit(0);
   };
@@ -72,6 +76,10 @@ async function main(): Promise<void> {
   setInterval(() => { try { scheduler.sweep(); } catch { /* ignore */ } }, 60_000).unref();
 
   await mcp.connect(new StdioServerTransport());
+
+  try {
+    dashboard = await startDashboard(cfg.dashboardPort, () => events.readAll(), () => rankTable(events.readAll(), cfg));
+  } catch { /* dashboard is optional */ }
 }
 
 main().catch(err => {

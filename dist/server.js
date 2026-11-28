@@ -74749,6 +74749,246 @@ async function serveChannel(keys2, onMessage) {
   return { close };
 }
 
+// src/dashboard.ts
+import { createServer as createServer2 } from "node:http";
+
+// src/predictor.ts
+var DEFAULT_FETCH_MS = 1500;
+function hostOf(url2) {
+  try {
+    return new URL(url2).hostname;
+  } catch {
+    return null;
+  }
+}
+var Predictor = class _Predictor {
+  constructor(cfg) {
+    this.cfg = cfg;
+  }
+  cfg;
+  searches = 0;
+  opens = /* @__PURE__ */ new Map();
+  hostTimes = /* @__PURE__ */ new Map();
+  totalSum = 0;
+  totalN = 0;
+  static fromEvents(events, cfg) {
+    const p = new _Predictor(cfg);
+    const seen = /* @__PURE__ */ new Set();
+    for (const e of events) {
+      if (e.type === "search") p.recordSearch();
+      else if (e.type === "hit" || e.type === "join" || e.type === "miss") {
+        if (typeof e.rank === "number") {
+          const key2 = `${e.searchId ?? ""}\0${e.rank}`;
+          if (!seen.has(key2)) {
+            seen.add(key2);
+            p.recordOpen(e.rank);
+          }
+        }
+      }
+      if ((e.type === "prefetch_done" || e.type === "miss") && e.host && typeof e.ms === "number") {
+        p.recordFetchTime(e.host, e.ms);
+      }
+    }
+    return p;
+  }
+  recordSearch() {
+    this.searches++;
+  }
+  recordOpen(rank) {
+    this.opens.set(rank, (this.opens.get(rank) ?? 0) + 1);
+  }
+  recordFetchTime(host, ms) {
+    const h = this.hostTimes.get(host) ?? { sum: 0, n: 0 };
+    h.sum += ms;
+    h.n++;
+    this.hostTimes.set(host, h);
+    this.totalSum += ms;
+    this.totalN++;
+  }
+  confidence(rank) {
+    if (this.searches < this.cfg.coldStartSearches) {
+      return rank <= this.cfg.coldStartRanks ? this.cfg.coldStartConfidence : 0;
+    }
+    return ((this.opens.get(rank) ?? 0) + 1) / (this.searches + 2);
+  }
+  // Host mean, then global mean, then default.
+  expectedFetchMs(host) {
+    const h = this.hostTimes.get(host);
+    if (h && h.n > 0) return h.sum / h.n;
+    if (this.totalN > 0) return this.totalSum / this.totalN;
+    return DEFAULT_FETCH_MS;
+  }
+  predict(urls) {
+    const out = [];
+    urls.forEach((url2, i) => {
+      const host = hostOf(url2);
+      if (host === null) return;
+      const rank = i + 1;
+      const confidence = this.confidence(rank);
+      if (confidence < this.cfg.tau) return;
+      out.push({ rank, url: url2, confidence, utility: confidence * this.expectedFetchMs(host) });
+    });
+    out.sort((a, b) => b.utility - a.utility || a.rank - b.rank);
+    return out.slice(0, this.cfg.perSearchBudget);
+  }
+};
+
+// src/stats.ts
+function computeStats(events, session) {
+  const list = session === void 0 ? events : events.filter((e) => e.session === session);
+  let searches = 0, hits = 0, joins = 0, misses = 0, savedMs = 0, wasted = 0, wastedBytes = 0;
+  const predicted = /* @__PURE__ */ new Map();
+  const opened = /* @__PURE__ */ new Map();
+  for (const e of list) {
+    if (e.type === "search") {
+      searches++;
+      if (e.searchId && Array.isArray(e.predicted)) predicted.set(e.searchId, e.predicted);
+    } else if (e.type === "discard") {
+      wasted++;
+      wastedBytes += e.bytes ?? 0;
+    } else if (e.type === "hit" || e.type === "join" || e.type === "miss") {
+      if (e.type === "hit") hits++;
+      else if (e.type === "join") joins++;
+      else misses++;
+      savedMs += e.savedMs ?? 0;
+      if (e.searchId && typeof e.rank === "number") {
+        const s = opened.get(e.searchId) ?? /* @__PURE__ */ new Set();
+        s.add(e.rank);
+        opened.set(e.searchId, s);
+      }
+    }
+  }
+  let withOpens = 0, top1 = 0, ranks = 0, inTop3 = 0;
+  for (const [id, set2] of opened) {
+    const pred = predicted.get(id);
+    if (!pred) continue;
+    withOpens++;
+    if (pred.length > 0 && set2.has(pred[0])) top1++;
+    const top3 = pred.slice(0, 3);
+    for (const r of set2) {
+      ranks++;
+      if (top3.includes(r)) inTop3++;
+    }
+  }
+  const fetches = hits + joins + misses;
+  const rate = (n) => fetches ? n / fetches : 0;
+  return {
+    searches,
+    fetches,
+    hits,
+    joins,
+    misses,
+    hitRate: rate(hits),
+    joinRate: rate(joins),
+    missRate: rate(misses),
+    savedMs,
+    wasted,
+    wastedBytes,
+    top1HitRate: withOpens ? top1 / withOpens : null,
+    top3Recall: ranks ? inTop3 / ranks : null
+  };
+}
+function rankTable(events, cfg) {
+  const predictor = Predictor.fromEvents(events, cfg);
+  return [1, 2, 3, 4, 5].map((rank) => {
+    const confidence = predictor.confidence(rank);
+    return { rank, confidence, admitted: confidence >= cfg.tau };
+  });
+}
+
+// src/dashboard.ts
+var CSP = "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'";
+var PAGE = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>hunch</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--fg:#14171a;--mute:#6b7480;--line:#e3e6ea;--hit:#1a9a55;--join:#2f6fe4;--miss:#d9534f;--warn:#c98a00}
+@media(prefers-color-scheme:dark){:root{--bg:#101215;--card:#1a1d21;--fg:#e8eaed;--mute:#8b94a0;--line:#2a2e34;--hit:#3ecf84;--join:#6b9bff;--miss:#ff7b76;--warn:#e8b030}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.4 system-ui,sans-serif}
+main{max-width:1000px;margin:0 auto;padding:20px 16px}
+h1{font-size:20px;margin:0 0 4px}h2{font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:var(--mute);margin:0 0 10px}
+.sub{color:var(--mute);margin-bottom:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
+.big{font-size:30px;font-weight:650;font-variant-numeric:tabular-nums}.lbl{color:var(--mute);font-size:13px}
+.hit{color:var(--hit)}.join{color:var(--join)}.miss{color:var(--miss)}.warn{color:var(--warn)}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+td,th{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}th{color:var(--mute);font-weight:500;font-size:13px}
+.two{display:grid;grid-template-columns:1fr 2fr;gap:12px}@media(max-width:700px){.two{grid-template-columns:1fr}}
+.url{max-width:380px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tag{font-weight:600}
+</style></head><body><main>
+<h1>hunch</h1><div class="sub" id="sub">waiting for data...</div>
+<div class="grid" id="tiles"></div>
+<div class="two">
+<div class="card"><h2>Confidence by rank</h2><table><thead><tr><th>Rank</th><th>Confidence</th><th>Prefetched</th></tr></thead><tbody id="ranks"></tbody></table></div>
+<div class="card"><h2>Recent events</h2><table><thead><tr><th>Time</th><th>Type</th><th>Rank</th><th>URL</th></tr></thead><tbody id="recent"></tbody></table></div>
+</div></main>
+<script>
+var $=function(id){return document.getElementById(id)};
+var pct=function(v){return v==null?'n/a':Math.round(v*100)+'%'};
+function el(tag,text,cls){var e=document.createElement(tag);if(text!=null)e.textContent=String(text);if(cls)e.className=cls;return e}
+function tile(label,value,cls){var c=el('div',null,'card');c.appendChild(el('div',value,'big '+(cls||'')));c.appendChild(el('div',label,'lbl'));return c}
+function row(cells){var tr=document.createElement('tr');cells.forEach(function(c){var td=el('td',c[0],c[1]);tr.appendChild(td)});return tr}
+function render(d){
+  var a=d.all;
+  $('sub').textContent=a.searches+' searches, '+a.fetches+' fetches, '+Object.keys(d.sessions).length+' session(s)';
+  var t=$('tiles');t.textContent='';
+  t.appendChild(tile('hits',a.hits,'hit'));t.appendChild(tile('joins',a.joins,'join'));t.appendChild(tile('misses',a.misses,'miss'));
+  t.appendChild(tile('seconds saved',(a.savedMs/1000).toFixed(1)+'s','hit'));
+  t.appendChild(tile('wasted prefetches',a.wasted,'warn'));
+  t.appendChild(tile('top-1 hit rate',pct(a.top1HitRate)));t.appendChild(tile('top-3 recall',pct(a.top3Recall)));
+  var r=$('ranks');r.textContent='';
+  d.ranks.forEach(function(x){r.appendChild(row([[x.rank],[x.confidence.toFixed(2)],[x.admitted?'yes':'no',x.admitted?'hit':'']]))});
+  var rc=$('recent');rc.textContent='';
+  d.recent.slice().reverse().forEach(function(e){
+    rc.appendChild(row([[new Date(e.t).toLocaleTimeString()],[e.type,'tag '+(e.type==='hit'?'hit':e.type==='join'?'join':e.type==='miss'?'miss':'')],[e.rank==null?'-':e.rank],[e.url||e.host||'','url']]));
+  });
+}
+function poll(){fetch('/api/stats').then(function(r){return r.json()}).then(render).catch(function(){$('sub').textContent='disconnected'})}
+poll();setInterval(poll,2000);
+</script></body></html>`;
+function startDashboard(port, readEvents, ranks) {
+  const server = createServer2((req, res) => {
+    try {
+      const path = (req.url ?? "").split("?")[0];
+      if (req.method !== "GET" || path !== "/" && path !== "/api/stats") {
+        res.writeHead(404, { "content-type": "text/plain" }).end("not found");
+        return;
+      }
+      const base = { "content-security-policy": CSP, "cache-control": "no-store", "x-content-type-options": "nosniff" };
+      if (path === "/") {
+        res.writeHead(200, { ...base, "content-type": "text/html; charset=utf-8" }).end(PAGE);
+        return;
+      }
+      const events = readEvents();
+      const sessions = {};
+      for (const id of new Set(events.map((e) => e.session))) sessions[id] = computeStats(events, id);
+      const body = { all: computeStats(events), sessions, ranks: ranks(), recent: events.slice(-50) };
+      res.writeHead(200, { ...base, "content-type": "application/json" }).end(JSON.stringify(body));
+    } catch {
+      if (!res.headersSent) res.writeHead(500, { "content-type": "text/plain" });
+      res.end("error");
+    }
+  });
+  server.unref();
+  return new Promise((resolve) => {
+    server.once("error", () => resolve(null));
+    server.listen(port, "127.0.0.1", () => {
+      server.removeAllListeners("error");
+      server.on("error", () => {
+      });
+      resolve({
+        close: () => new Promise((r) => {
+          server.close(() => r());
+          server.closeAllConnections();
+        })
+      });
+    });
+  });
+}
+
 // src/events.ts
 import { appendFileSync, existsSync, mkdirSync as mkdirSync2, readFileSync as readFileSync2, renameSync, statSync } from "node:fs";
 import { dirname, join as join3 } from "node:path";
@@ -102856,87 +103096,6 @@ function createHunchServer(d) {
   };
 }
 
-// src/predictor.ts
-var DEFAULT_FETCH_MS = 1500;
-function hostOf(url2) {
-  try {
-    return new URL(url2).hostname;
-  } catch {
-    return null;
-  }
-}
-var Predictor = class _Predictor {
-  constructor(cfg) {
-    this.cfg = cfg;
-  }
-  cfg;
-  searches = 0;
-  opens = /* @__PURE__ */ new Map();
-  hostTimes = /* @__PURE__ */ new Map();
-  totalSum = 0;
-  totalN = 0;
-  static fromEvents(events, cfg) {
-    const p = new _Predictor(cfg);
-    const seen = /* @__PURE__ */ new Set();
-    for (const e of events) {
-      if (e.type === "search") p.recordSearch();
-      else if (e.type === "hit" || e.type === "join" || e.type === "miss") {
-        if (typeof e.rank === "number") {
-          const key2 = `${e.searchId ?? ""}\0${e.rank}`;
-          if (!seen.has(key2)) {
-            seen.add(key2);
-            p.recordOpen(e.rank);
-          }
-        }
-      }
-      if ((e.type === "prefetch_done" || e.type === "miss") && e.host && typeof e.ms === "number") {
-        p.recordFetchTime(e.host, e.ms);
-      }
-    }
-    return p;
-  }
-  recordSearch() {
-    this.searches++;
-  }
-  recordOpen(rank) {
-    this.opens.set(rank, (this.opens.get(rank) ?? 0) + 1);
-  }
-  recordFetchTime(host, ms) {
-    const h = this.hostTimes.get(host) ?? { sum: 0, n: 0 };
-    h.sum += ms;
-    h.n++;
-    this.hostTimes.set(host, h);
-    this.totalSum += ms;
-    this.totalN++;
-  }
-  confidence(rank) {
-    if (this.searches < this.cfg.coldStartSearches) {
-      return rank <= this.cfg.coldStartRanks ? this.cfg.coldStartConfidence : 0;
-    }
-    return ((this.opens.get(rank) ?? 0) + 1) / (this.searches + 2);
-  }
-  // Host mean, then global mean, then default.
-  expectedFetchMs(host) {
-    const h = this.hostTimes.get(host);
-    if (h && h.n > 0) return h.sum / h.n;
-    if (this.totalN > 0) return this.totalSum / this.totalN;
-    return DEFAULT_FETCH_MS;
-  }
-  predict(urls) {
-    const out = [];
-    urls.forEach((url2, i) => {
-      const host = hostOf(url2);
-      if (host === null) return;
-      const rank = i + 1;
-      const confidence = this.confidence(rank);
-      if (confidence < this.cfg.tau) return;
-      out.push({ rank, url: url2, confidence, utility: confidence * this.expectedFetchMs(host) });
-    });
-    out.sort((a, b) => b.utility - a.utility || a.rank - b.rank);
-    return out.slice(0, this.cfg.perSearchBudget);
-  }
-};
-
 // src/scheduler.ts
 import { randomUUID } from "node:crypto";
 
@@ -103304,6 +103463,7 @@ async function main() {
   };
   const watched = [join4(projectDir, ".hunch.json"), join4(hunchHome(), "config.json")];
   for (const f of watched) watchFile(f, { persistent: false, interval: 2e3 }, refresh);
+  let dashboard = null;
   let closing = false;
   const shutdown = async () => {
     if (closing) return;
@@ -103311,6 +103471,10 @@ async function main() {
     for (const f of watched) unwatchFile(f);
     try {
       await channel?.close();
+    } catch {
+    }
+    try {
+      await dashboard?.close();
     } catch {
     }
     try {
@@ -103330,6 +103494,10 @@ async function main() {
     }
   }, 6e4).unref();
   await mcp.connect(new StdioServerTransport());
+  try {
+    dashboard = await startDashboard(cfg.dashboardPort, () => events.readAll(), () => rankTable(events.readAll(), cfg));
+  } catch {
+  }
 }
 main().catch((err) => {
   console.error("hunch: server failed:", err instanceof Error ? err.message : err);

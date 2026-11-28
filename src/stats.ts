@@ -1,4 +1,6 @@
+import type { HunchConfig } from './config.js';
 import type { HunchEvent } from './events.js';
+import { Predictor } from './predictor.js';
 
 export interface StatsSummary {
   searches: number; fetches: number; hits: number; joins: number; misses: number;
@@ -76,4 +78,13 @@ export function formatStats(
     for (const r of ranks) lines.push(`${String(r.rank).padEnd(6)}${r.confidence.toFixed(2).padEnd(12)}${r.admitted ? 'yes' : 'no'}`);
   }
   return lines.join('\n');
+}
+
+// Confidence per rank 1-5 and whether it is prefetched.
+export function rankTable(events: HunchEvent[], cfg: HunchConfig): { rank: number; confidence: number; admitted: boolean }[] {
+  const predictor = Predictor.fromEvents(events, cfg);
+  return [1, 2, 3, 4, 5].map(rank => {
+    const confidence = predictor.confidence(rank);
+    return { rank, confidence, admitted: confidence >= cfg.tau };
+  });
 }

@@ -3,8 +3,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config.js';
 import { EventLog } from './events.js';
-import { Predictor } from './predictor.js';
-import { computeStats, formatStats } from './stats.js';
+import { computeStats, formatStats, rankTable } from './stats.js';
 
 const RULE = 'WebFetch';
 const RESTART = 'Restart Claude Code for this to take effect.';
@@ -95,12 +94,7 @@ function stats(projectDir: string): string {
   const events = new EventLog().readAll();
   const sid = process.env.CLAUDE_CODE_SESSION_ID;
   const session = sid ? computeStats(events, sid) : null;
-  const predictor = Predictor.fromEvents(events, cfg);
-  const ranks = [1, 2, 3, 4, 5].map(rank => {
-    const confidence = predictor.confidence(rank);
-    return { rank, confidence, admitted: confidence >= cfg.tau };
-  });
-  return formatStats(session, computeStats(events), ranks);
+  return formatStats(session, computeStats(events), rankTable(events, cfg));
 }
 
 function main(argv: string[]): void {
