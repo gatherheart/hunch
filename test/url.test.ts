@@ -15,3 +15,5 @@ test('rejects non-http', () => {
   expect(normalizeUrl('ftp://a.com')).toBeNull();
   expect(normalizeUrl('not a url')).toBeNull();
 });
+
+test('drops credentials', () => expect(normalizeUrl('https://u:p@a.com/x')).toBe('https://a.com/x'));

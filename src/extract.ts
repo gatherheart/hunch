@@ -2,9 +2,29 @@ import { Readability } from '@mozilla/readability';
 import { parseHTML } from 'linkedom';
 import TurndownService from 'turndown';
 
-function makeTurndown(): TurndownService {
+const ALLOWED_SCHEMES = new Set(['http:', 'https:', 'mailto:']);
+
+function badUrl(value: string | null, base: string): boolean {
+  if (value === null) return false;
+  try {
+    return !ALLOWED_SCHEMES.has(new URL(value.trim(), base).protocol);
+  } catch {
+    return true;
+  }
+}
+
+function makeTurndown(base: string): TurndownService {
   const td = new TurndownService({ headingStyle: 'atx', codeBlockStyle: 'fenced' });
   td.remove(['script', 'style', 'noscript']);
+  // Output-time scheme allowlist: keep link text, drop images.
+  td.addRule('unsafeLink', {
+    filter: (n) => n.nodeName === 'A' && badUrl((n as HTMLElement).getAttribute('href'), base),
+    replacement: (content) => content,
+  });
+  td.addRule('unsafeImage', {
+    filter: (n) => n.nodeName === 'IMG' && badUrl((n as HTMLElement).getAttribute('src'), base),
+    replacement: () => '',
+  });
   return td;
 }
 
@@ -17,13 +37,32 @@ function tooManyTags(html: string): boolean {
   return false;
 }
 
-// Bounded fallback: strip script/style blocks, then all tags.
+// Bounded fallback: one linear scan that drops tags and script/style blocks.
 function plainText(html: string): string {
-  return html
-    .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, ' ')
-    .replace(/<[^>]*>/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  const lower = html.toLowerCase();
+  let out = '';
+  let i = 0;
+  for (;;) {
+    const lt = html.indexOf('<', i);
+    if (lt < 0) {
+      out += html.slice(i);
+      break;
+    }
+    out += html.slice(i, lt) + ' ';
+    const gt = html.indexOf('>', lt);
+    if (gt < 0) break; // unclosed tag: drop the rest
+    const raw = /^<(script|style)(?![a-z0-9])/.exec(lower.slice(lt, lt + 8));
+    if (raw) {
+      const end = lower.indexOf('</' + raw[1], gt);
+      if (end < 0) break; // unclosed block: drop the rest
+      const close = html.indexOf('>', end);
+      if (close < 0) break;
+      i = close + 1;
+    } else {
+      i = gt + 1;
+    }
+  }
+  return out.replace(/\s+/g, ' ').trim();
 }
 
 // Remove active content so it can never reach the output.
@@ -36,7 +75,6 @@ function sanitize(document: Document): void {
 
 // Make links and images absolute so they can be followed.
 function absolutize(document: Document, url: string): void {
-  sanitize(document);
   for (const [sel, attr] of [['a[href]', 'href'], ['img[src]', 'src']] as const) {
     for (const el of Array.from(document.querySelectorAll(sel))) {
       try {
@@ -57,6 +95,7 @@ export function htmlToMarkdown(html: string, url: string): string {
   // linkedom mis-parses fragments without <html>
   if (!/<html[\s>]/i.test(html)) html = `<html>${html}</html>`;
   const { document } = parseHTML(html);
+  sanitize(document as unknown as Document);
   absolutize(document as unknown as Document, url);
   const docTitle = document.title?.trim() ?? '';
   let title = docTitle;
@@ -72,10 +111,11 @@ export function htmlToMarkdown(html: string, url: string): string {
   }
   if (content === null) {
     const fresh = parseHTML(html).document;
+    sanitize(fresh as unknown as Document);
     absolutize(fresh as unknown as Document, url);
     content = fresh.body?.innerHTML ?? '';
   }
-  const body = makeTurndown().turndown(content).trim();
+  const body = makeTurndown(url).turndown(content).trim();
   return title ? `# ${title}\n\n${body}` : body;
 }
 

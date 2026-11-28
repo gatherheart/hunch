@@ -86,7 +86,21 @@ describe('extraction hardening', () => {
     const t = performance.now();
     const md = htmlToMarkdown(html, 'https://x.com/');
     expect(performance.now() - t).toBeLessThan(2000);
-    expect(md).toContain('a');
+    expect(md.startsWith('a a a')).toBe(true);
     expect(md).not.toContain('bad()');
+  });
+  test.each(['<script>', '<a', '<style>', '<!--'])('unclosed %s x60000 is linear', (frag) => {
+    const t = performance.now();
+    htmlToMarkdown('<html><body>' + frag.repeat(60000), 'https://x.com/');
+    expect(performance.now() - t).toBeLessThan(500);
+  });
+  test.each(['data:text/html,x', 'vbscript:x', 'file:///etc/passwd', 'JaVaScript:x'])('link scheme %s dropped, text kept', (href) => {
+    const md = htmlToMarkdown(`<html><body><article><p>${'word '.repeat(80)}<a href="${href}">linktext</a></p></article></body></html>`, 'https://x.com/');
+    expect(md).toContain('linktext');
+    expect(md).not.toMatch(/data:|vbscript:|file:|javascript:/i);
+  });
+  test('lazy image with javascript: src is dropped', () => {
+    const md = htmlToMarkdown(`<html><body><article><p>${'word '.repeat(80)}</p><img data-src="javascript:x//.png"><img src="data:image/png;base64,AA"></article></body></html>`, 'https://x.com/');
+    expect(md).not.toMatch(/javascript:|data:/i);
   });
 });

@@ -10,6 +10,8 @@ export function normalizeUrl(raw: string): string | null {
   }
   if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
   u.hash = '';
+  u.username = '';
+  u.password = '';
   const kept = [...u.searchParams].filter(([k]) => !TRACKING.test(k.toLowerCase()));
   kept.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   u.search = new URLSearchParams(kept).toString();
