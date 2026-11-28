@@ -23,11 +23,22 @@ interface Entry {
   lastResult?: FetchResult;
   claimed: boolean;
   preemptible: boolean;
+  preempted?: boolean;
+  utility: number;
   controller: AbortController;
   done: Promise<FetchResult | null>; // never rejects
 }
 
-interface SearchRec { id: string; ranks: Map<string, number> }
+interface SearchRec {
+  id: string;
+  ranks: Map<string, number>;
+  urls: string[];
+  started: Set<number>; // ranks started as prefetches
+  queued: Set<number>;
+  tried: Set<number>; // ranks fetched for real (not counted in budget)
+}
+
+interface Queued { key: string; url: string; host: string; rank: number; searchId: string; utility: number }
 
 const MAX_SEARCHES = 50;
 
@@ -50,6 +61,8 @@ export class Scheduler {
   private readonly entries = new Map<string, Entry>();
   private readonly searches: SearchRec[] = [];
   private readonly opened = new Set<string>();
+  private readonly running = new Set<Entry>(); // running speculative fetches
+  private readonly queue: Queued[] = [];
 
   constructor(d: { cfg: HunchConfig; fetchFn: FetchFn; predictor: Predictor; events: EventLog; sessionId: string; now?: () => number }) {
     this.cfg = d.cfg;
@@ -72,7 +85,7 @@ export class Scheduler {
       const k = normalizeUrl(u);
       if (k !== null && !ranks.has(k)) ranks.set(k, i + 1);
     });
-    this.searches.push({ id: searchId, ranks });
+    this.searches.push({ id: searchId, ranks, urls: msg.urls, started: new Set(), queued: new Set(), tried: new Set() });
     if (this.searches.length > MAX_SEARCHES) {
       const old = this.searches.shift()!;
       for (const r of old.ranks.values()) this.opened.delete(`${old.id}\u0000${r}`);
@@ -88,33 +101,107 @@ export class Scheduler {
       const existing = this.entries.get(key);
       if (existing && (!existing.result || this.fresh(existing))) continue;
       if (existing) this.evict(existing);
-      this.startPrefetch(key, p.url, p.rank, searchId);
+      this.enqueue({ key, url: p.url, host: hostOf(p.url), rank: p.rank, searchId, utility: p.utility });
     }
+    this.pump();
     return searchId;
   }
 
-  private startPrefetch(key: string, url: string, rank: number, searchId: string): void {
-    const host = hostOf(url);
-    const controller = new AbortController();
+  private searchRec(id: string): SearchRec | undefined {
+    return this.searches.find(s => s.id === id);
+  }
+
+  private enqueue(q: Queued): void {
+    if (this.queue.some(x => x.key === q.key)) return;
+    this.searchRec(q.searchId)?.queued.add(q.rank);
+    this.queue.push(q);
+  }
+
+  // Starts the best eligible queued prefetches while slots are free.
+  private pump(): void {
+    while (this.running.size < this.cfg.maxConcurrent) {
+      let best = -1;
+      for (let i = 0; i < this.queue.length; i++) {
+        const q = this.queue[i];
+        if (this.hostRunning(q.host) >= this.cfg.perHostConcurrent) continue;
+        if (best < 0 || q.utility > this.queue[best].utility) best = i;
+      }
+      if (best < 0) return;
+      const [q] = this.queue.splice(best, 1);
+      this.searchRec(q.searchId)?.queued.delete(q.rank);
+      const existing = this.entries.get(q.key);
+      if (existing) {
+        if (!existing.result || this.fresh(existing)) continue;
+        this.evict(existing);
+      }
+      this.startPrefetch(q);
+    }
+  }
+
+  private hostRunning(host: string): number {
+    let n = 0;
+    for (const e of this.running) if (e.host === host) n++;
+    return n;
+  }
+
+  private startPrefetch(q: Queued): void {
     const entry: Entry = {
-      key, url, host, rank, searchId, speculative: true, startedAt: this.now(),
-      claimed: false, preemptible: true, controller, done: Promise.resolve(null),
+      key: q.key, url: q.url, host: q.host, rank: q.rank, searchId: q.searchId, speculative: true, startedAt: this.now(),
+      claimed: false, preemptible: true, utility: q.utility, controller: new AbortController(), done: Promise.resolve(null),
     };
-    this.entries.set(key, entry);
-    this.emit({ type: 'prefetch_start', searchId, url, host, rank });
+    this.entries.set(q.key, entry);
+    this.running.add(entry);
+    this.searchRec(q.searchId)?.started.add(q.rank);
+    this.emit({ type: 'prefetch_start', searchId: q.searchId, url: q.url, host: q.host, rank: q.rank });
     entry.done = this.run(entry, true);
+  }
+
+  // After a failure, admit the next unstarted rank of the search, ignoring tau.
+  private fallback(searchId: string | undefined, failedRank: number): void {
+    const rec = searchId === undefined ? undefined : this.searchRec(searchId);
+    if (!rec) return;
+    rec.tried.add(failedRank);
+    if (rec.started.size + rec.queued.size >= this.cfg.perSearchBudget) return;
+    for (let rank = 1; rank <= rec.urls.length; rank++) {
+      if (rec.started.has(rank) || rec.queued.has(rank) || rec.tried.has(rank)) continue;
+      const url = rec.urls[rank - 1];
+      const key = normalizeUrl(url);
+      if (key === null || this.entries.has(key)) continue;
+      const host = hostOf(url);
+      const utility = this.predictor.confidence(rank) * this.predictor.expectedFetchMs(host);
+      this.enqueue({ key, url, host, rank, searchId: rec.id, utility });
+      return;
+    }
+  }
+
+  // At the cap, abort the lowest-utility preemptible prefetch.
+  private preemptOne(): void {
+    if (this.running.size < this.cfg.maxConcurrent) return;
+    let victim: Entry | undefined;
+    for (const e of this.running) {
+      if (e.preemptible && (!victim || e.utility < victim.utility)) victim = e;
+    }
+    if (!victim) return;
+    victim.preempted = true;
+    this.running.delete(victim);
+    this.drop(victim);
+    victim.controller.abort();
+    this.emit({ type: 'preempt', searchId: victim.searchId, url: victim.url, rank: victim.rank });
   }
 
   // Runs one fetch; stores the result if usable. Resolves null on failure.
   private async run(entry: Entry, speculative: boolean): Promise<FetchResult | null> {
+    let failed = false;
     try {
       const r = await this.fetchFn(entry.url, { speculative, signal: entry.controller.signal });
+      if (entry.preempted) return null;
       entry.finishedAt = this.now();
       entry.lastResult = r;
       try { this.predictor.recordFetchTime(entry.host, r.ms); } catch { /* ignore */ }
       if (speculative) {
         this.emit({ type: 'prefetch_done', searchId: entry.searchId, url: entry.url, host: entry.host, rank: entry.rank, ms: r.ms, bytes: r.bytes, status: r.status });
       }
+      failed = r.status >= 400;
       if (!cacheable(r)) {
         this.drop(entry);
         return null;
@@ -124,12 +211,20 @@ export class Scheduler {
       if (alias !== null && alias !== entry.key && !this.entries.has(alias)) this.entries.set(alias, entry);
       return r;
     } catch (err) {
+      if (entry.preempted) return null;
+      failed = true;
       entry.error = err;
       if (speculative) {
         this.emit({ type: 'prefetch_done', searchId: entry.searchId, url: entry.url, host: entry.host, rank: entry.rank, ms: this.now() - entry.startedAt });
       }
       this.drop(entry);
       return null;
+    } finally {
+      if (!entry.preempted) {
+        this.running.delete(entry);
+        if (failed && entry.rank !== null) this.fallback(entry.searchId, entry.rank);
+        this.pump();
+      }
     }
   }
 
@@ -175,15 +270,21 @@ export class Scheduler {
         const savedMs = this.now() - entry.startedAt;
         const result = await entry.done;
         if (result) return this.finish('join', { result, kind: 'join', savedMs, rank }, searchId, url, host);
-        continue; // failed: re-read entries, maybe join a newer fetch
+        if (!entry.speculative) {
+          // Failed real fetch: share its outcome.
+          if (entry.error !== undefined) throw entry.error;
+          return this.finish('join', { result: entry.lastResult!, kind: 'join', savedMs, rank }, searchId, url, host);
+        }
+        continue; // failed prefetch: fall through to a real fetch
       }
 
       if (entry) this.evict(entry); // stale
+      this.preemptOne();
 
       // Miss: register a real fetch before awaiting so others join it.
       const real: Entry = {
         key, url, host, rank, searchId, speculative: false, startedAt: this.now(),
-        claimed: true, preemptible: false, controller: new AbortController(), done: Promise.resolve(null),
+        claimed: true, preemptible: false, utility: 0, controller: new AbortController(), done: Promise.resolve(null),
       };
       this.entries.set(key, real);
       real.done = this.run(real, false);
