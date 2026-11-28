@@ -8,14 +8,44 @@ function makeTurndown(): TurndownService {
   return td;
 }
 
+const MAX_TAGS = 50_000;
+
+// True if html has more than MAX_TAGS tags (early exit).
+function tooManyTags(html: string): boolean {
+  let n = 0;
+  for (const _ of html.matchAll(/<[a-zA-Z]/g)) if (++n > MAX_TAGS) return true;
+  return false;
+}
+
+// Bounded fallback: strip script/style blocks, then all tags.
+function plainText(html: string): string {
+  return html
+    .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, ' ')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// Remove active content so it can never reach the output.
+function sanitize(document: Document): void {
+  for (const el of Array.from(document.querySelectorAll('script, style, noscript'))) el.remove();
+  for (const el of Array.from(document.querySelectorAll('*'))) {
+    for (const name of el.getAttributeNames()) if (/^on/i.test(name)) el.removeAttribute(name);
+  }
+}
+
 // Make links and images absolute so they can be followed.
 function absolutize(document: Document, url: string): void {
+  sanitize(document);
   for (const [sel, attr] of [['a[href]', 'href'], ['img[src]', 'src']] as const) {
     for (const el of Array.from(document.querySelectorAll(sel))) {
       try {
-        el.setAttribute(attr, new URL(el.getAttribute(attr) ?? '', url).href);
+        const abs = new URL(el.getAttribute(attr) ?? '', url);
+        if (abs.protocol === 'javascript:') el.removeAttribute(attr);
+        else el.setAttribute(attr, abs.href);
       } catch {
-        // keep original value
+        // keep original value, unless it is a javascript: URL
+        if (/^\s*javascript:/i.test(el.getAttribute(attr) ?? '')) el.removeAttribute(attr);
       }
     }
   }
@@ -23,6 +53,7 @@ function absolutize(document: Document, url: string): void {
 
 // Readability over linkedom, then turndown; falls back to <body>.
 export function htmlToMarkdown(html: string, url: string): string {
+  if (tooManyTags(html)) return plainText(html);
   // linkedom mis-parses fragments without <html>
   if (!/<html[\s>]/i.test(html)) html = `<html>${html}</html>`;
   const { document } = parseHTML(html);

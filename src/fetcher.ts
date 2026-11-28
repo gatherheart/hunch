@@ -20,11 +20,17 @@ export interface FetchOptions {
 }
 
 const MAX_REDIRECTS = 5;
+export const USER_AGENT = 'hunch/0.1 (+https://github.com/gatherheart/hunch)';
+// The only headers we send: no cookies, auth or referer.
+const HEADERS = {
+  'user-agent': USER_AGENT,
+  accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1',
+};
 
 // Find a guard error behind undici's wrapper
 function unwrap(err: unknown): unknown {
   for (let e: any = err, i = 0; e && i < 5; e = e.cause, i++) {
-    if (e.code === 'EHUNCH_PRIVATE') return e;
+    if (e.code === 'EHUNCH_PRIVATE' || e.code === 'EHUNCH_CREDENTIALS') return e;
   }
   return err;
 }
@@ -39,8 +45,13 @@ export async function fetchPage(url: string, opts: FetchOptions): Promise<FetchR
     let current = new URL(url);
     for (let redirects = 0; ; redirects++) {
       if (current.protocol !== 'http:' && current.protocol !== 'https:') throw new Error(`unsupported protocol: ${current.protocol}`);
+      if (current.username || current.password) {
+        if (opts.guard) throw Object.assign(new Error('URL contains credentials'), { code: 'EHUNCH_CREDENTIALS' });
+        current.username = '';
+        current.password = '';
+      }
       if (opts.guard) await assertHopAllowed(current, signal);
-      const res = await fetch(current, { redirect: 'manual', signal, dispatcher });
+      const res = await fetch(current, { redirect: 'manual', signal, dispatcher, headers: HEADERS });
       const loc = res.headers.get('location');
       if (res.status >= 300 && res.status < 400 && loc) {
         await res.body?.cancel();
