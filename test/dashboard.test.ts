@@ -1,7 +1,11 @@
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
 import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { startDashboard } from '../src/dashboard.js';
-import type { HunchEvent } from '../src/events.js';
+import { EventLog, type HunchEvent } from '../src/events.js';
 
 const ev = (type: HunchEvent['type'], o: Partial<HunchEvent> = {}): HunchEvent => ({ t: 1, type, session: 'A', ...o });
 let next = 18400 + Math.floor(Math.random() * 500);
@@ -27,7 +31,7 @@ test('serves html with CSP', async () => {
   const res = await fetch(`http://127.0.0.1:${port}/`);
   expect(res.status).toBe(200);
   expect(res.headers.get('content-type')).toContain('text/html');
-  expect(res.headers.get('content-security-policy')).toBe("default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'");
+  expect(res.headers.get('content-security-policy')).toBe("default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'");
   expect(await res.text()).not.toContain('innerHTML');
   expect((await fetch(`http://127.0.0.1:${port}/nope`)).status).toBe(404);
   await d!.close();
@@ -39,4 +43,32 @@ test('port in use gives null, no throw', async () => {
   await new Promise<void>(r => blocker.listen(port, '127.0.0.1', r));
   expect(await startDashboard(port, () => [], () => [])).toBeNull();
   await new Promise(r => blocker.close(r));
+});
+
+const status = (port: number, host: string) => new Promise<number>((resolve, reject) => {
+  const r = request({ host: '127.0.0.1', port, path: '/api/stats', headers: { host } }, res => { res.resume(); resolve(res.statusCode ?? 0); });
+  r.on('error', reject); r.end();
+});
+
+test('rejects foreign Host headers', async () => {
+  const port = next++;
+  const d = await startDashboard(port, () => [], () => []);
+  expect(await status(port, `evil.example:${port}`)).toBe(403);
+  expect(await status(port, 'localhost:1')).toBe(403);
+  expect(await status(port, `127.0.0.1:${port}`)).toBe(200);
+  expect(await status(port, `localhost:${port}`)).toBe(200);
+  expect(await status(port, `[::1]:${port}`)).toBe(200);
+  await d!.close();
+});
+
+test('malformed events file still returns 200', async () => {
+  const port = next++;
+  const file = join(mkdtempSync(join(tmpdir(), 'hunch-dash-')), 'events.jsonl');
+  writeFileSync(file, 'not json\n{"t":1,"type":"hit","session":"A","url":5}\n{"t":2,"type":"miss","session":"A","host":{}}\n');
+  const log = new EventLog(file);
+  const d = await startDashboard(port, () => log.readAll(), () => []);
+  const res = await fetch(`http://127.0.0.1:${port}/api/stats`);
+  expect(res.status).toBe(200);
+  expect((await res.json()).all.fetches).toBe(2);
+  await d!.close();
 });

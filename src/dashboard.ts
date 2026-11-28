@@ -4,7 +4,7 @@ import { computeStats } from './stats.js';
 
 type Rank = { rank: number; confidence: number; admitted: boolean };
 
-const CSP = "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'";
+const CSP = "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'";
 
 const PAGE = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -58,11 +58,24 @@ function poll(){fetch('/api/stats').then(function(r){return r.json()}).then(rend
 poll();setInterval(poll,2000);
 </script></body></html>`;
 
+function hostAllowed(host: string | undefined, port: number): boolean {
+  if (!host) return false;
+  try {
+    const u = new URL('http://' + host);
+    return ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname) && u.port === String(port);
+  } catch { return false; }
+}
+
 export function startDashboard(
-  port: number, readEvents: () => HunchEvent[], ranks: () => Rank[],
+  port: number, readEvents: () => HunchEvent[], ranks: (events: HunchEvent[]) => Rank[],
 ): Promise<{ close(): Promise<void> } | null> {
   const server = createServer((req, res) => {
     try {
+      // Block DNS rebinding: only loopback hosts on our port.
+      if (!hostAllowed(req.headers.host, port)) {
+        res.writeHead(403, { 'content-type': 'text/plain' }).end('forbidden');
+        return;
+      }
       const path = (req.url ?? '').split('?')[0];
       if (req.method !== 'GET' || (path !== '/' && path !== '/api/stats')) {
         res.writeHead(404, { 'content-type': 'text/plain' }).end('not found');
@@ -76,7 +89,7 @@ export function startDashboard(
       const events = readEvents();
       const sessions: Record<string, ReturnType<typeof computeStats>> = {};
       for (const id of new Set(events.map(e => e.session))) sessions[id] = computeStats(events, id);
-      const body = { all: computeStats(events), sessions, ranks: ranks(), recent: events.slice(-50) };
+      const body = { all: computeStats(events), sessions, ranks: ranks(events), recent: events.slice(-50) };
       res.writeHead(200, { ...base, 'content-type': 'application/json' }).end(JSON.stringify(body));
     } catch {
       if (!res.headersSent) res.writeHead(500, { 'content-type': 'text/plain' });

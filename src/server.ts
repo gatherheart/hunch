@@ -78,7 +78,7 @@ async function main(): Promise<void> {
   await mcp.connect(new StdioServerTransport());
 
   try {
-    dashboard = await startDashboard(cfg.dashboardPort, () => events.readAll(), () => rankTable(events.readAll(), cfg));
+    dashboard = await startDashboard(cfg.dashboardPort, () => events.readAll(), evs => rankTable(evs, cfg));
   } catch { /* dashboard is optional */ }
 }
 

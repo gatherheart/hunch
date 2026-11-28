@@ -74897,7 +74897,7 @@ function rankTable(events, cfg) {
 }
 
 // src/dashboard.ts
-var CSP = "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'";
+var CSP = "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'";
 var PAGE = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>hunch</title>
@@ -74949,9 +74949,22 @@ function render(d){
 function poll(){fetch('/api/stats').then(function(r){return r.json()}).then(render).catch(function(){$('sub').textContent='disconnected'})}
 poll();setInterval(poll,2000);
 </script></body></html>`;
+function hostAllowed(host, port) {
+  if (!host) return false;
+  try {
+    const u = new URL("http://" + host);
+    return ["127.0.0.1", "localhost", "[::1]"].includes(u.hostname) && u.port === String(port);
+  } catch {
+    return false;
+  }
+}
 function startDashboard(port, readEvents, ranks) {
   const server = createServer2((req, res) => {
     try {
+      if (!hostAllowed(req.headers.host, port)) {
+        res.writeHead(403, { "content-type": "text/plain" }).end("forbidden");
+        return;
+      }
       const path = (req.url ?? "").split("?")[0];
       if (req.method !== "GET" || path !== "/" && path !== "/api/stats") {
         res.writeHead(404, { "content-type": "text/plain" }).end("not found");
@@ -74965,7 +74978,7 @@ function startDashboard(port, readEvents, ranks) {
       const events = readEvents();
       const sessions = {};
       for (const id of new Set(events.map((e) => e.session))) sessions[id] = computeStats(events, id);
-      const body = { all: computeStats(events), sessions, ranks: ranks(), recent: events.slice(-50) };
+      const body = { all: computeStats(events), sessions, ranks: ranks(events), recent: events.slice(-50) };
       res.writeHead(200, { ...base, "content-type": "application/json" }).end(JSON.stringify(body));
     } catch {
       if (!res.headersSent) res.writeHead(500, { "content-type": "text/plain" });
@@ -103495,7 +103508,7 @@ async function main() {
   }, 6e4).unref();
   await mcp.connect(new StdioServerTransport());
   try {
-    dashboard = await startDashboard(cfg.dashboardPort, () => events.readAll(), () => rankTable(events.readAll(), cfg));
+    dashboard = await startDashboard(cfg.dashboardPort, () => events.readAll(), (evs) => rankTable(evs, cfg));
   } catch {
   }
 }
