@@ -4,7 +4,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
-import { startDashboard } from '../src/dashboard.js';
+import { dashboardSwitch, startDashboard } from '../src/dashboard.js';
 import { EventLog, type HunchEvent } from '../src/events.js';
 
 const ev = (type: HunchEvent['type'], o: Partial<HunchEvent> = {}): HunchEvent => ({ t: 1, type, session: 'A', ...o });
@@ -71,4 +71,26 @@ test('malformed events file still returns 200', async () => {
   expect(res.status).toBe(200);
   expect((await res.json()).all.fetches).toBe(2);
   await d!.close();
+});
+
+test('dashboardSwitch starts on enable and closes on disable', async () => {
+  let started = 0; let closed = 0;
+  const sw = dashboardSwitch(async () => { started++; return { close: async () => { closed++; } }; });
+  await sw.set(false);
+  expect(started).toBe(0);
+  await Promise.all([sw.set(true), sw.set(true)]);
+  expect([started, closed]).toEqual([1, 0]);
+  await sw.set(false);
+  expect([started, closed]).toEqual([1, 1]);
+  await sw.set(true);
+  await sw.set(false);
+  expect([started, closed]).toEqual([2, 2]);
+});
+
+test('dashboardSwitch retries when the port was taken', async () => {
+  let n = 0;
+  const sw = dashboardSwitch(async () => (++n === 1 ? null : { close: async () => {} }));
+  await sw.set(true);
+  await sw.set(true);
+  expect(n).toBe(2);
 });

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, realpathSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -20,10 +20,11 @@ afterEach(() => {
   rmSync(home, { recursive: true, force: true }); rmSync(proj, { recursive: true, force: true });
 });
 
+const register = () => writeFileSync(join(home, 'projects.json'), JSON.stringify({ [realpathSync(proj)]: true }));
 const input = (over: object = {}) => ({ session_id: 's1', cwd: proj, tool_name: 'WebSearch', tool_response: fixture.tool_response, ...over });
 
 test('enabled project: sends SearchMessage', async () => {
-  writeFileSync(join(proj, '.hunch.json'), '{"enabled":true}');
+  register();
   const got: any[] = []; const s = await serveChannel(['s1'], m => got.push(m));
   await runHook(input(), { HUNCH_HOME: home });
   await vi.waitFor(() => expect(got).toHaveLength(1));
@@ -33,7 +34,7 @@ test('enabled project: sends SearchMessage', async () => {
 });
 
 test('falls back to pid key', async () => {
-  writeFileSync(join(proj, '.hunch.json'), '{"enabled":true}');
+  register();
   const got: any[] = []; const s = await serveChannel(['pid-42'], m => got.push(m));
   await runHook(input({ session_id: 'other' }), { CLAUDE_PID: '42' });
   await vi.waitFor(() => expect(got).toHaveLength(1));
@@ -41,7 +42,7 @@ test('falls back to pid key', async () => {
 });
 
 test('CLAUDE_PROJECT_DIR takes precedence over cwd', async () => {
-  writeFileSync(join(proj, '.hunch.json'), '{"enabled":true}');
+  register();
   const got: any[] = []; const s = await serveChannel(['s1'], m => got.push(m));
   await runHook(input({ cwd: join(proj, 'nowhere') }), { CLAUDE_PROJECT_DIR: proj });
   await vi.waitFor(() => expect(got).toHaveLength(1));
@@ -49,6 +50,7 @@ test('CLAUDE_PROJECT_DIR takes precedence over cwd', async () => {
 });
 
 test('disabled project: sends nothing', async () => {
+  writeFileSync(join(proj, '.hunch.json'), '{"enabled":true}'); // ignored
   const got: any[] = []; const s = await serveChannel(['s1'], m => got.push(m));
   await runHook(input(), {});
   await new Promise(r => setTimeout(r, 100));
@@ -56,7 +58,7 @@ test('disabled project: sends nothing', async () => {
 });
 
 test('other tool: sends nothing', async () => {
-  writeFileSync(join(proj, '.hunch.json'), '{"enabled":true}');
+  register();
   const got: any[] = []; const s = await serveChannel(['s1'], m => got.push(m));
   await runHook(input({ tool_name: 'WebFetch' }), {});
   await new Promise(r => setTimeout(r, 100));

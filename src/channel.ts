@@ -15,14 +15,19 @@ export function channelPath(key: string): string {
 function listen(server: Server, path: string): Promise<void> {
   return new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(path, () => { server.off('error', reject); resolve(); });
+    server.listen(path, () => {
+      server.off('error', reject);
+      // Later errors must not crash the process.
+      server.on('error', e => console.error('hunch: channel error:', e.message));
+      resolve();
+    });
   });
 }
 
 export async function serveChannel(
   keys: string[], onMessage: (msg: unknown) => void,
-): Promise<{ close(): Promise<void> }> {
-  if (process.platform !== 'win32') mkdirSync(join(hunchHome(), 'run'), { recursive: true });
+): Promise<{ close(): Promise<void>; servers: Server[] }> {
+  if (process.platform !== 'win32') mkdirSync(join(hunchHome(), 'run'), { recursive: true, mode: 0o700 });
   const servers: { server: Server; path: string }[] = [];
   const close = async () => {
     await Promise.all(servers.map(({ server }) => new Promise<void>(r => server.close(() => r()))));
@@ -52,7 +57,7 @@ export async function serveChannel(
     await close();
     throw e;
   }
-  return { close };
+  return { close, servers: servers.map(s => s.server) };
 }
 
 function sendOne(key: string, line: string, timeoutMs: number): Promise<boolean> {

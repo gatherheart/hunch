@@ -2,8 +2,8 @@ import { unwatchFile, watchFile } from 'node:fs';
 import { join } from 'node:path';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { serveChannel } from './channel.js';
-import { hunchHome, loadConfig } from './config.js';
-import { startDashboard } from './dashboard.js';
+import { hunchHome, loadConfig, projectsFile } from './config.js';
+import { dashboardSwitch, startDashboard } from './dashboard.js';
 import { EventLog } from './events.js';
 import { fetchPage } from './fetcher.js';
 import { createHunchServer } from './mcpServer.js';
@@ -18,6 +18,10 @@ function isSearchMessage(m: unknown): m is SearchMessage {
   return o.type === 'search' && typeof o.sessionId === 'string'
     && Array.isArray(o.urls) && o.urls.length <= 50 && o.urls.every(u => typeof u === 'string');
 }
+
+// Log and keep running.
+process.on('unhandledRejection', e => console.error('hunch: unhandled rejection:', e instanceof Error ? e.message : e));
+process.on('uncaughtException', e => console.error('hunch: uncaught exception:', e instanceof Error ? e.message : e));
 
 async function main(): Promise<void> {
   const projectDir = process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
@@ -46,25 +50,30 @@ async function main(): Promise<void> {
     console.error('hunch: prefetch channel unavailable:', e instanceof Error ? e.message : e);
   }
 
+  // Dashboard runs only while enabled.
+  let closing = false;
+  const dashboard = dashboardSwitch(() => startDashboard(cfg.dashboardPort, () => events.readAll(), evs => rankTable(evs, cfg)));
+  const syncDashboard = () => dashboard.set(enabled && !closing);
+
   const refresh = () => {
     try {
       const on = loadConfig(projectDir).enabled;
       if (on === enabled) return;
       enabled = on;
       setEnabled(on);
+      void syncDashboard();
     } catch { /* ignore */ }
   };
-  const watched = [join(projectDir, '.hunch.json'), join(hunchHome(), 'config.json')];
+  // Enable state: global config and the projects.json registry.
+  const watched = [projectsFile(), join(hunchHome(), 'config.json')];
   for (const f of watched) watchFile(f, { persistent: false, interval: 2000 }, refresh);
 
-  let dashboard: { close(): Promise<void> } | null = null;
-  let closing = false;
   const shutdown = async () => {
     if (closing) return;
     closing = true;
     for (const f of watched) unwatchFile(f);
     try { await channel?.close(); } catch { /* ignore */ }
-    try { await dashboard?.close(); } catch { /* ignore */ }
+    try { await syncDashboard(); } catch { /* ignore */ }
     try { await mcp.close(); } catch { /* ignore */ }
     process.exit(0);
   };
@@ -76,10 +85,7 @@ async function main(): Promise<void> {
   setInterval(() => { try { scheduler.sweep(); } catch { /* ignore */ } }, 60_000).unref();
 
   await mcp.connect(new StdioServerTransport());
-
-  try {
-    dashboard = await startDashboard(cfg.dashboardPort, () => events.readAll(), evs => rankTable(evs, cfg));
-  } catch { /* dashboard is optional */ }
+  void syncDashboard();
 }
 
 main().catch(err => {

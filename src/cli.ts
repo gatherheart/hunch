@@ -1,7 +1,7 @@
-import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { loadConfig } from './config.js';
+import { hunchHome, loadConfig, projectKey, projectsFile } from './config.js';
+import { isDirectRun } from './direct.js';
 import { EventLog } from './events.js';
 import { computeStats, formatStats, rankTable } from './stats.js';
 
@@ -26,7 +26,8 @@ function readObj(file: string): Json {
 
 // Write via temp file, then rename.
 function writeObj(file: string, v: Json): void {
-  mkdirSync(dirname(file), { recursive: true });
+  const dir = dirname(file);
+  mkdirSync(dir, { recursive: true, ...(dir === hunchHome() ? { mode: 0o700 } : {}) });
   const tmp = `${file}.${process.pid}.tmp`;
   writeFileSync(tmp, JSON.stringify(v, null, 2) + '\n');
   renameSync(tmp, file);
@@ -45,33 +46,47 @@ function denyList(settings: Json, file: string): { perms: Json; deny: unknown[] 
 export function enable(projectDir: string): string {
   const hunchFile = join(projectDir, '.hunch.json');
   const settingsFile = join(projectDir, '.claude', 'settings.local.json');
+  const regFile = projectsFile();
   const hunch = readObj(hunchFile);
   const settings = readObj(settingsFile);
+  const reg = readObj(regFile);
   const { perms, deny: existing } = denyList(settings, settingsFile);
 
   const deny = existing ? [...existing] : [];
   const added = !deny.includes(RULE);
   if (added) deny.push(RULE);
 
-  hunch.enabled = true;
+  // Legacy key; opt-in now lives in projects.json.
+  let dirty = 'enabled' in hunch;
+  delete hunch.enabled;
   if (added) {
     const managed: unknown[] = Array.isArray(hunch.managedDenyRules) ? hunch.managedDenyRules : [];
     if (!managed.includes(RULE)) managed.push(RULE);
     hunch.managedDenyRules = managed;
     if (!existing) hunch.createdDeny = true;
+    dirty = true;
   }
-  // Track the rule first so a failure never leaves it untracked.
-  writeObj(hunchFile, hunch);
+  // Track the rule first so a failure never leaves it untracked; register last.
+  if (dirty) writeObj(hunchFile, hunch);
   if (added) writeObj(settingsFile, { ...settings, permissions: { ...perms, deny } });
+  writeObj(regFile, { ...reg, [projectKey(projectDir)]: true });
   return `hunch enabled for this project. The built-in WebFetch tool is denied so web_fetch is used instead.\n${RESTART}`;
 }
 
 export function disable(projectDir: string): string {
   const hunchFile = join(projectDir, '.hunch.json');
   const settingsFile = join(projectDir, '.claude', 'settings.local.json');
+  const regFile = projectsFile();
   const hunch = readObj(hunchFile);
+  const reg = readObj(regFile);
   const managed: unknown[] = Array.isArray(hunch.managedDenyRules) ? hunch.managedDenyRules : [];
 
+  // Unregister first so a later failure still leaves hunch off.
+  const key = projectKey(projectDir);
+  if (key in reg) {
+    delete reg[key];
+    writeObj(regFile, reg);
+  }
   if (managed.length) {
     const settings = readObj(settingsFile);
     const { perms, deny } = denyList(settings, settingsFile);
@@ -82,10 +97,9 @@ export function disable(projectDir: string): string {
       writeObj(settingsFile, { ...settings, permissions: next });
     }
   }
-  delete hunch.managedDenyRules;
-  delete hunch.createdDeny;
-  hunch.enabled = false;
-  writeObj(hunchFile, hunch);
+  const had = ['managedDenyRules', 'createdDeny', 'enabled'].filter(k => k in hunch);
+  for (const k of had) delete hunch[k];
+  if (had.length) writeObj(hunchFile, hunch);
   return `hunch disabled for this project. Managed deny rules were removed.\n${RESTART}`;
 }
 
@@ -115,8 +129,4 @@ function run(argv: string[]): void {
   else { console.error('usage: hunch <enable|disable|stats|dashboard> [--project <dir>]'); process.exitCode = 1; }
 }
 
-// Run only when executed directly (resolve symlinks).
-function isDirect(): boolean {
-  try { return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1]); } catch { return false; }
-}
-if (isDirect()) main(process.argv.slice(2));
+if (isDirectRun(import.meta.url)) main(process.argv.slice(2));

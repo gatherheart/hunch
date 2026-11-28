@@ -109,3 +109,24 @@ export function startDashboard(
     });
   });
 }
+
+type Handle = { close(): Promise<void> };
+
+// Serialized on/off control; retries a failed start on the next set(true).
+export function dashboardSwitch(start: () => Promise<Handle | null>): { set(on: boolean): Promise<void> } {
+  let handle: Handle | null = null;
+  let chain = Promise.resolve();
+  return {
+    set(on) {
+      chain = chain.then(async () => {
+        if (on && !handle) handle = await start().catch(() => null);
+        else if (!on && handle) {
+          const h = handle;
+          handle = null;
+          await h.close().catch(() => {});
+        }
+      });
+      return chain;
+    },
+  };
+}

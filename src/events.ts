@@ -19,7 +19,7 @@ export class EventLog {
   }
 
   append(e: HunchEvent): void {
-    mkdirSync(dirname(this.path), { recursive: true });
+    mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 });
     // Rotate when the file is full; replaces any older rotated file.
     try {
       if (statSync(this.path).size >= this.maxBytes) renameSync(this.path, this.rotated);

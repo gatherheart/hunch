@@ -1,5 +1,5 @@
-import { pathToFileURL } from 'node:url';
 import { loadConfig } from './config.js';
+import { isDirectRun } from './direct.js';
 import { sendToChannel } from './channel.js';
 import { extractSearch } from './parseSearch.js';
 import type { SearchMessage } from './types.js';
@@ -30,4 +30,4 @@ async function main(): Promise<void> {
   process.exit(0);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) void main();
+if (isDirectRun(import.meta.url)) void main();

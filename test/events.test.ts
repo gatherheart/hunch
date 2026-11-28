@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'vitest';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EventLog } from '../src/events.js';
@@ -42,4 +42,11 @@ test('creates missing parent dir and defaults to home', () => {
 
 test('readAll on missing file returns empty', () => {
   expect(new EventLog(join(dir, 'none.jsonl')).readAll()).toEqual([]);
+});
+
+test('creates hunch home with mode 0700', () => {
+  const home = join(dir, 'fresh');
+  process.env.HUNCH_HOME = home;
+  new EventLog().append({ t: 1, type: 'search', session: 's' });
+  if (process.platform !== 'win32') expect(statSync(home).mode & 0o777).toBe(0o700);
 });

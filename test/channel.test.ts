@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -42,4 +42,23 @@ test('stale socket file is replaced and removed on close', async () => {
 
 test('path is short and hashed', () => {
   expect(channelPath('some-long-session-id').length).toBeLessThan(100);
+});
+
+test('creates hunch home and run dir with mode 0700', async () => {
+  process.env.HUNCH_HOME = join(dir, 'fresh');
+  const s = await serveChannel(['m'], () => {});
+  if (process.platform !== 'win32') {
+    expect(statSync(join(dir, 'fresh')).mode & 0o777).toBe(0o700);
+    expect(statSync(join(dir, 'fresh', 'run')).mode & 0o777).toBe(0o700);
+  }
+  await s.close();
+});
+
+test('a later server error does not crash', async () => {
+  const s = await serveChannel(['e'], () => {});
+  const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const servers = s.servers;
+  expect(() => servers[0].emit('error', new Error('boom'))).not.toThrow();
+  spy.mockRestore();
+  await s.close();
 });
