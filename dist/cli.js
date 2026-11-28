@@ -1,7 +1,7 @@
 import{createRequire}from'module';const require=createRequire(import.meta.url);
 
 // src/cli.ts
-import { mkdirSync as mkdirSync2, readFileSync as readFileSync3, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync as mkdirSync2, readFileSync as readFileSync3, realpathSync, renameSync as renameSync2, writeFileSync } from "node:fs";
 import { dirname as dirname2, join as join3 } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -249,38 +249,52 @@ function formatStats(session, all, ranks) {
 var RULE = "WebFetch";
 var RESTART = "Restart Claude Code for this to take effect.";
 function readObj(file) {
+  let text;
   try {
-    const v = JSON.parse(readFileSync3(file, "utf8"));
-    return v && typeof v === "object" && !Array.isArray(v) ? v : {};
-  } catch {
-    return {};
+    text = readFileSync3(file, "utf8");
+  } catch (e) {
+    if (e?.code === "ENOENT") return {};
+    throw e;
   }
+  try {
+    const v = JSON.parse(text);
+    if (v && typeof v === "object" && !Array.isArray(v)) return v;
+  } catch {
+  }
+  throw new Error(`${file} is not valid JSON; fix it and retry`);
 }
 function writeObj(file, v) {
   mkdirSync2(dirname2(file), { recursive: true });
-  writeFileSync(file, JSON.stringify(v, null, 2) + "\n");
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(v, null, 2) + "\n");
+  renameSync2(tmp, file);
+}
+function denyList(settings, file) {
+  const p = settings.permissions;
+  if (p === void 0) return { perms: {}, deny: null };
+  if (!p || typeof p !== "object" || Array.isArray(p)) throw new Error(`${file}: "permissions" is not an object; fix it and retry`);
+  if (p.deny === void 0) return { perms: p, deny: null };
+  if (!Array.isArray(p.deny)) throw new Error(`${file}: "permissions.deny" is not an array; fix it and retry`);
+  return { perms: p, deny: p.deny };
 }
 function enable(projectDir) {
   const hunchFile = join3(projectDir, ".hunch.json");
   const settingsFile = join3(projectDir, ".claude", "settings.local.json");
   const hunch = readObj(hunchFile);
   const settings = readObj(settingsFile);
-  const perms = settings.permissions && typeof settings.permissions === "object" ? settings.permissions : {};
-  const deny = Array.isArray(perms.deny) ? perms.deny : [];
-  let added = false;
-  if (!deny.includes(RULE)) {
-    deny.push(RULE);
-    added = true;
-  }
-  settings.permissions = { ...perms, deny };
-  writeObj(settingsFile, settings);
+  const { perms, deny: existing } = denyList(settings, settingsFile);
+  const deny = existing ? [...existing] : [];
+  const added = !deny.includes(RULE);
+  if (added) deny.push(RULE);
   hunch.enabled = true;
   if (added) {
     const managed = Array.isArray(hunch.managedDenyRules) ? hunch.managedDenyRules : [];
     if (!managed.includes(RULE)) managed.push(RULE);
     hunch.managedDenyRules = managed;
+    if (!existing) hunch.createdDeny = true;
   }
   writeObj(hunchFile, hunch);
+  if (added) writeObj(settingsFile, { ...settings, permissions: { ...perms, deny } });
   return `hunch enabled for this project. The built-in WebFetch tool is denied so web_fetch is used instead.
 ${RESTART}`;
 }
@@ -291,13 +305,16 @@ function disable(projectDir) {
   const managed = Array.isArray(hunch.managedDenyRules) ? hunch.managedDenyRules : [];
   if (managed.length) {
     const settings = readObj(settingsFile);
-    const perms = settings.permissions;
-    if (perms && typeof perms === "object" && Array.isArray(perms.deny)) {
-      perms.deny = perms.deny.filter((r) => !managed.includes(r));
-      writeObj(settingsFile, settings);
+    const { perms, deny } = denyList(settings, settingsFile);
+    if (deny) {
+      const kept = deny.filter((r) => !managed.includes(r));
+      const next = { ...perms, deny: kept };
+      if (!kept.length && hunch.createdDeny) delete next.deny;
+      writeObj(settingsFile, { ...settings, permissions: next });
     }
   }
   delete hunch.managedDenyRules;
+  delete hunch.createdDeny;
   hunch.enabled = false;
   writeObj(hunchFile, hunch);
   return `hunch disabled for this project. Managed deny rules were removed.
@@ -316,6 +333,14 @@ function stats(projectDir) {
   return formatStats(session, computeStats(events), ranks);
 }
 function main(argv) {
+  try {
+    run(argv);
+  } catch (e) {
+    console.log(e instanceof Error ? e.message : String(e));
+    process.exitCode = 1;
+  }
+}
+function run(argv) {
   const cmd = argv[0];
   const i = argv.indexOf("--project");
   const project = i >= 0 && argv[i + 1] ? argv[i + 1] : process.cwd();
