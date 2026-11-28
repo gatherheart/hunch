@@ -11,6 +11,13 @@ describe('extract', () => {
   test('falls back to body', () => {
     expect(htmlToMarkdown('<body><p>tiny</p></body>', 'https://x.com/')).toContain('tiny');
   });
+  test('relative links resolved against url', () => {
+    const md = htmlToMarkdown('<html><head><title>T</title></head><body><article><p>' + 'word '.repeat(80) + '<a href="/docs/x">doc</a></p></article></body></html>', 'https://x.com/a/b');
+    expect(md).toContain('https://x.com/docs/x');
+  });
+  test('relative links resolved in body fallback', () => {
+    expect(htmlToMarkdown('<body><p><a href="y">l</a></p></body>', 'https://x.com/a/b')).toContain('https://x.com/a/y');
+  });
   test('chunking', () => {
     expect(chunk('abcdef', 0, 4)).toEqual({ text: 'abcd', nextOffset: 4, total: 6 });
     expect(chunk('abcdef', 4, 4)).toEqual({ text: 'ef', nextOffset: null, total: 6 });
