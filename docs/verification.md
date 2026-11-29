@@ -38,6 +38,8 @@ Evidence: with `.claude/settings.local.json` = `{"permissions":{"deny":["WebFetc
 
 Decision: weak PASS: the model did not call WebFetch and offered curl; no explicit denial captured.
 
+Superseded: hunch no longer adds this rule; it steers Claude toward `web_fetch` instead (see [How it works](how-it-works.md#tool-choice)).
+
 ## D6: `list_changed` without a restart
 
 Evidence: none. Unverified (needs an interactive session).

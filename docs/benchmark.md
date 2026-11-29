@@ -137,7 +137,7 @@ Paired by prompt (mean of 3 runs each, on − off, 95% CI):
 
 **Question:** does hunch keep answer quality, and does it stay near the built-in path's token use, so the only extra cost is prediction?
 
-**How the built-in path reads pages.** In Claude Code 2.1.332 the main model has no WebFetch tool of its own. It starts a `web-fetch` subagent (Haiku) that calls WebFetch, often several times for long pages, and returns a short report. With hunch enabled, WebFetch is denied and the main model calls `web_fetch` directly; it did so in 40 of 40 runs, and the subagent was never used.
+**How the built-in path reads pages.** In Claude Code 2.1.332 the main model has no WebFetch tool of its own. It starts a `web-fetch` subagent (Haiku) that calls WebFetch, often several times for long pages, and returns a short report. In these runs hunch still denied WebFetch, and the main model called `web_fetch` directly in 40 of 40 runs; the subagent was never used. hunch now steers instead of denying (see the last limit).
 
 **Setup.** The 20 questions in [bench/prompts-exact.json](../bench/prompts-exact.json) each have a known answer (defaults, limits, RFC and version numbers), and half ask for two or three facts. [bench/grade.mjs](../bench/grade.mjs) checks every fact with a regular expression; an answer is correct only if all facts match, and failed runs count as wrong. Each question ran twice per arm (80 runs per batch, 0 errors). Main-model tokens and peak context count only the main conversation; helper tokens are the subagent's and Claude Code's small-model calls.
 
@@ -165,7 +165,7 @@ Each hunch column is compared with the built-in arm of its own batch. Built-in v
 - **Small sample, one setup.** 2 runs per question, one model (Sonnet), one Claude Code version. The built-in arm differed between batches ($3.25 vs. $3.39), so compare each hunch arm with its own batch. Other versions may route page reads differently.
 - **Regex grading.** It checks facts, not overall answer quality (completeness, citations, wording), and can miss correct answers phrased unexpectedly, as with GOGC.
 - **Cost is an estimate.** Runs used a Claude subscription; `total_cost_usd` is Claude Code's list-price estimate.
-- **The tool choice is not enforced.** hunch relies on the main model choosing `web_fetch` over the subagent; the subagent's own description tells it to. If it picked the subagent with hunch enabled, the read would fail, because the subagent's only tool, WebFetch, is denied.
+- **The tool choice is steered, not enforced.** With the WebFetch deny used in these runs, picking the subagent made the read fail (Claude Code refuses an agent whose tools are all denied). hunch now drops the deny and steers instead. A follow-up check on the same 20 questions, once each with no deny rule, used `web_fetch` for all 28 page reads and never started the subagent; if Claude does pick it, the read works, only slower.
 - **Keyword excerpts can miss.** If a page words the answer differently from the query, the right section may not be returned; Claude then needs the outline and `offset`, which costs another call.
 
 ## Reproduce

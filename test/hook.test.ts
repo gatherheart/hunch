@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { serveChannel } from '../src/channel.js';
-import { runHook } from '../src/hook.js';
+import { runHook, STEER } from '../src/hook.js';
 import { readFileSync } from 'node:fs';
 
 const fixture = JSON.parse(readFileSync(new URL('./fixtures/websearch-post-tool-use.json', import.meta.url), 'utf8'));
@@ -73,19 +73,22 @@ test('process: malformed stdin exits 0 with empty stdout/stderr', () => {
   expect(r.status).toBe(0); expect(r.stdout + r.stderr).toBe('');
 }, 30000);
 
-test('server hint becomes additionalContext on stdout', async () => {
+test('server hint follows the steering line', async () => {
   register();
   const s = await serveChannel(['s1'], () => ({ hint: '[hunch] Search results #1 (a.com) are being prefetched; web_fetch on them returns faster.' }));
-  const out = await runHook(input(), {});
-  expect(JSON.parse(out!)).toEqual({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: expect.stringContaining('#1 (a.com)') } });
+  const out = JSON.parse((await runHook(input(), {}))!);
+  expect(out.hookSpecificOutput.hookEventName).toBe('PostToolUse');
+  expect(out.hookSpecificOutput.additionalContext).toBe(`${STEER}\n[hunch] Search results #1 (a.com) are being prefetched; web_fetch on them returns faster.`);
   await s.close();
 });
 
-test('no hint, bad hint or oversized hint: no stdout', async () => {
+test('no hint, bad hint, oversized hint or no server: steering line only', async () => {
   register();
+  const only = JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: STEER } });
   for (const reply of [undefined, { hint: 5 }, { hint: '' }, { hint: 'x'.repeat(2000) }]) {
     const s = await serveChannel(['s1'], () => reply);
-    expect(await runHook(input(), {})).toBeUndefined();
+    expect(await runHook(input(), {})).toBe(only);
     await s.close();
   }
+  expect(await runHook(input(), {})).toBe(only);
 });

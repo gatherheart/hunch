@@ -5,6 +5,8 @@ import { extractSearch } from './parseSearch.js';
 import type { SearchMessage } from './types.js';
 
 const MAX_HINT = 1000;
+// Shown after every search; points Claude to web_fetch without blocking anything.
+export const STEER = '[hunch] To read any of these results, call web_fetch directly; it is faster than a web-fetch agent.';
 
 // Returns the hook's stdout (a hint for Claude), if any.
 export async function runHook(input: unknown, env: NodeJS.ProcessEnv): Promise<string | undefined> {
@@ -20,8 +22,9 @@ export async function runHook(input: unknown, env: NodeJS.ProcessEnv): Promise<s
   const msg: SearchMessage = { type: 'search', sessionId: i.session_id, ...parsed, at: Date.now() };
   const { reply } = await requestChannel(keys, msg, 300);
   const hint = (reply as { hint?: unknown } | null)?.hint;
-  if (typeof hint !== 'string' || !hint || hint.length > MAX_HINT) return;
-  return JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: hint } });
+  const ok = typeof hint === 'string' && hint && hint.length <= MAX_HINT;
+  const context = ok ? `${STEER}\n${hint}` : STEER;
+  return JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: context } });
 }
 
 async function readStdin(): Promise<string> {

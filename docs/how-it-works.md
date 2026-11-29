@@ -18,6 +18,18 @@ Each result ends with a trailer such as `[hunch] prefetched — saved 2.4s` or `
 - **Redirects:** a redirected page is cached under its final URL too.
 - **Conversion:** HTML → Markdown runs in a pool of 2 worker threads, so the server keeps answering while a large page converts. A page that takes over 5 s is cut off and returned as plain text, and the worker is replaced. If workers can't start, conversion runs on the main thread.
 
+## Tool choice
+
+hunch steers Claude toward `web_fetch` and blocks nothing. Without hunch, Claude Code reads pages by starting a `web-fetch` subagent, which stays available as a slower fallback. Three things point Claude to `web_fetch`:
+
+- the tool description says to call it directly instead of starting a web-fetch agent;
+- the MCP server's instructions say the same;
+- after each WebSearch, the hook adds one line: `[hunch] To read any of these results, call web_fetch directly; it is faster than a web-fetch agent.`
+
+The tool is marked `anthropic/alwaysLoad`, so Claude Code loads it up front instead of behind tool search, and Claude needs no `ToolSearch` call before the first read. In 20 short questions with no deny rule, all 28 page reads used `web_fetch`, and the subagent was never started.
+
+Earlier versions denied the built-in `WebFetch` instead. That made the subagent fail outright when Claude picked it (Claude Code reports it as unavailable when all its tools are denied), so a wrong choice cost the whole read.
+
 ## What `web_fetch` returns
 
 The built-in path hands page reads to a web-fetch subagent, so only a short report reaches Claude's context. hunch's `web_fetch` returns page text directly, so it keeps the result small another way:
@@ -86,8 +98,9 @@ Events are logged to `~/.hunch/events.jsonl` (rotated at 10 MB). Search events a
 - The built-in WebSearch result format is undocumented and may change. If parsing fails, hunch just doesn't prefetch; `web_fetch` still works.
 - PDFs are unsupported.
 - Query excerpts pick sections by keywords. If a page words the answer differently from the query, the right section may be missed; Claude can still read any part with the outline offsets.
-- hunch relies on Claude choosing `web_fetch` over the built-in web-fetch subagent. The subagent's description tells the model to prefer a direct fetch tool, and benchmarks chose `web_fetch` every time, but this is not enforced. With WebFetch denied, a read through the subagent would fail.
+- Tool choice is steered, not enforced. If Claude starts the web-fetch subagent anyway, the read still works but is slower and gets no prefetch.
 - Page text goes into the main conversation; the built-in subagent returns only a short report. Excerpts keep this small, but sessions that read many pages still accumulate more context than the built-in path.
 - The new log fields (queries, result titles, linking pages) are not used by the prediction model yet.
 - Restart Claude Code after enable or disable (live tool-list refresh is unverified).
-- `disable` removes the `WebFetch` deny rule hunch added, even if you later add the same rule yourself.
+- `enable` and `disable` remove the `WebFetch` deny rule an older hunch added, even if you later added the same rule yourself.
+- After WebSearch, Claude Code may still call `ToolSearch` once to load WebSearch itself; that is outside hunch.

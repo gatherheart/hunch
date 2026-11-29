@@ -44,6 +44,16 @@ test('starts enabled', async () => {
   await setup(true);
   expect((await client.listTools()).tools.map(t => t.name)).toEqual(['web_fetch']);
 });
+test('tool loads up front and steers away from the web-fetch agent', async () => {
+  await setup(true);
+  const [t] = (await client.listTools()).tools;
+  expect(t._meta).toEqual({ 'anthropic/alwaysLoad': true });
+  expect(t.description).toContain('instead of starting a web-fetch agent');
+  expect(client.getInstructions()).toContain('call the web_fetch tool directly');
+});
+test('no instructions when hunch is off for the project', async () => {
+  expect(client.getInstructions()).toBeUndefined();
+});
 test('hit output has exact trailer', async () => {
   h.setEnabled(true);
   const text = ((await call({ url: 'https://a.com/' })).content as { text: string }[])[0].text;

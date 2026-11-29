@@ -45,8 +45,8 @@ hunch is opt-in per project. Until you enable it, nothing is prefetched and no `
 
 | Command | Effect |
 |---|---|
-| `/hunch:enable` | Turns hunch on for this project; the built-in `WebFetch` is denied so `web_fetch` is used |
-| `/hunch:disable` | Turns it off and removes only the deny rule hunch added |
+| `/hunch:enable` | Turns hunch on for this project. Claude is pointed to `web_fetch` for reading pages; the built-in tools stay available |
+| `/hunch:disable` | Turns it off |
 | `/hunch:stats` | Hit rate, seconds saved, prefetch precision and waste, per-rank confidence |
 | `/hunch:replay` | Compares prediction models on your recorded searches |
 
