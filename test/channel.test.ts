@@ -67,3 +67,34 @@ test.skipIf(process.platform === 'win32')('too-long socket path fails with a cle
   process.env.HUNCH_HOME = join(dir, 'x'.repeat(80));
   await expect(serveChannel(['a', 'b'], () => {})).rejects.toThrow(/socket path too long.*shorter HUNCH_HOME/);
 });
+
+import { requestChannel } from '../src/channel.js';
+
+test('request gets the reply', async () => {
+  const s = await serveChannel(['k'], m => ({ echo: m }));
+  expect(await requestChannel(['k'], { a: 1 }, 300)).toEqual({ delivered: true, reply: { echo: { a: 1 } } });
+  await s.close();
+});
+
+test('no reply object: delivered, and the sender does not wait for the timeout', async () => {
+  const s = await serveChannel(['k'], () => 5);
+  const t = Date.now();
+  expect(await requestChannel(['k'], { a: 1 }, 2000)).toEqual({ delivered: true, reply: null });
+  expect(Date.now() - t).toBeLessThan(500);
+  await s.close();
+});
+
+test('request falls back to the second key; nothing listening is not delivered', async () => {
+  const s = await serveChannel(['pid-9'], () => ({ ok: true }));
+  expect((await requestChannel(['gone', 'pid-9'], {}, 300)).reply).toEqual({ ok: true });
+  await s.close();
+  expect(await requestChannel(['gone'], {}, 300)).toEqual({ delivered: false, reply: null });
+});
+
+test.skipIf(process.platform === 'win32')('oversized message is dropped', async () => {
+  const got: unknown[] = [];
+  const s = await serveChannel(['k'], m => { got.push(m); });
+  await requestChannel(['k'], { big: 'x'.repeat(300 * 1024) }, 500);
+  expect(got).toEqual([]);
+  await s.close();
+});

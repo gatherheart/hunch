@@ -1,10 +1,13 @@
 import { loadConfig } from './config.js';
 import { isDirectRun } from './direct.js';
-import { sendToChannel } from './channel.js';
+import { requestChannel } from './channel.js';
 import { extractSearch } from './parseSearch.js';
 import type { SearchMessage } from './types.js';
 
-export async function runHook(input: unknown, env: NodeJS.ProcessEnv): Promise<void> {
+const MAX_HINT = 1000;
+
+// Returns the hook's stdout (a hint for Claude), if any.
+export async function runHook(input: unknown, env: NodeJS.ProcessEnv): Promise<string | undefined> {
   if (!input || typeof input !== 'object') return;
   const i = input as Record<string, unknown>;
   if (i.tool_name !== 'WebSearch' || typeof i.session_id !== 'string') return;
@@ -15,7 +18,10 @@ export async function runHook(input: unknown, env: NodeJS.ProcessEnv): Promise<v
   const keys = [i.session_id];
   if (env.CLAUDE_PID) keys.push('pid-' + env.CLAUDE_PID);
   const msg: SearchMessage = { type: 'search', sessionId: i.session_id, ...parsed, at: Date.now() };
-  await sendToChannel(keys, msg, 300);
+  const { reply } = await requestChannel(keys, msg, 300);
+  const hint = (reply as { hint?: unknown } | null)?.hint;
+  if (typeof hint !== 'string' || !hint || hint.length > MAX_HINT) return;
+  return JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: hint } });
 }
 
 async function readStdin(): Promise<string> {
@@ -26,7 +32,10 @@ async function readStdin(): Promise<string> {
 }
 
 async function main(): Promise<void> {
-  try { await runHook(JSON.parse(await readStdin()), process.env); } catch { /* never fail */ }
+  try {
+    const out = await runHook(JSON.parse(await readStdin()), process.env);
+    if (out) process.stdout.write(out + '\n');
+  } catch { /* never fail */ }
   process.exit(0);
 }
 

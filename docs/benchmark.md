@@ -4,9 +4,10 @@ Measured on 2026-11-29: Apple M3 Pro (11 cores), macOS, Node 22.16.0, Claude Cod
 
 ## Summary
 
+- **PASTE-style result** (same `web_fetch` tool, prefetch on vs. off, 12 research tasks × 3 runs): mean fetch latency fell from **675 ms** to **374 ms** (1.8×), and time spent waiting on fetches fell by **1.0 s per task** (95% CI 0.6–1.4 s), faster in 12 of 12 tasks. End-to-end task time did not change measurably (−0.2 s, CI −2.3 to +1.8 s): fetch waits are only about 1–2 s of a 21 s task, and the rest is model time. See [section 5](#5-research-tasks-prefetch-on-vs-off-paste-style).
 - A page Claude opens after a search comes from the prefetch cache in **4 ms** median, vs. **361 ms** fetched on demand.
-- In real Claude Code sessions, `web_fetch` latency dropped from **674 ms** to **48 ms** median, and tasks finished in **13.1 s** vs. **18.6 s** median. Most of the task-time gap comes from the built-in WebFetch's page summarization, not prefetching. Prefetching itself saved about **0.4 s per task**.
-- Prediction: Claude opened a ready page **64%** of the time. **35%** of prefetches were used (the rest is bandwidth waste).
+- Against the built-in WebFetch, `web_fetch` latency dropped from **674 ms** to **48 ms** median, and tasks finished in **13.1 s** vs. **18.6 s** median. That comparison also changes the tool (the built-in one summarizes pages with a small model), so it overstates what prefetching does; section 5 isolates it.
+- Prediction: on short questions Claude opened a ready page **64%** of the time and **35%** of prefetches were used. On research tasks, which open more pages, the hit rate was **38%** and precision **32%**. The optional search hint raised the hit rate from 63% to **72%** on short questions.
 - Overhead: about **27 ms** per WebSearch for the hook, and about **100 MB** idle memory for the server. Memory levels off after use and does not leak.
 
 ## 1. Mechanism (`npm run bench`)
@@ -85,11 +86,58 @@ Replay runs the recorded searches and opens through each model variant. Claude n
 
 With only 20 searches, every search fell in the cold-start window. So the difference comes from prefetching two ranks instead of three, and the host lift has not taken effect yet. Tuning τ and the host lift needs more real searches.
 
+## 4. Search hint (`--arms hint,on`)
+
+Same 20 short questions, once each; hunch enabled in both arms, and the hint arm also tells Claude which results are being prefetched (`"hint": true`).
+
+| | Hint on | Hint off |
+|---|---|---|
+| Hit rate | **72%** | 63% |
+| Prefetch precision | **44%** | 37% |
+| Seconds saved (total) | **10.1 s** | 6.5 s |
+| Task time, mean | 13.6 s | 13.2 s |
+| Top-1 / top-3 | 55% / 74% | 56% / 75% |
+| Cost | $2.00 | $1.97 |
+
+Claude picks about the same ranks either way, but more often the prefetched one. The extra 3.6 s saved over 20 tasks (0.2 s per task) is lost in run-to-run noise for task time. Hinted searches steer Claude, so replay leaves them out and the hint stays off by default.
+
+## 5. Research tasks, prefetch on vs. off (PASTE-style)
+
+This follows PASTE's comparison: the same agent and the same tool, with only speculation switched on or off. Both arms use hunch's `web_fetch`. The baseline arm sets `"prefetch": false`, so it logs predictions but fetches nothing ahead. The 12 prompts in [bench/prompts-research.json](../bench/prompts-research.json) each ask Claude to compare at least three sources. Each prompt ran 3 times per arm, with alternating order (72 runs, 0 errors).
+
+Fetch latency comes from hunch's event log (miss: fetch time; join: time left after joining; hit: about 0). Stall time is the union of a task's fetch waits, so parallel fetches are not double-counted. Task time is Claude Code's own `duration_ms`.
+
+| | Prefetch on | Prefetch off |
+|---|---|---|
+| Fetch latency, mean | **374 ms** | 675 ms |
+| Fetch latency, p90 | 1,041 ms | 1,269 ms |
+| Stall time per task, mean | **1.2 s** | 2.2 s |
+| Task time, mean / median / p90 | 20.9 / 20.3 / 23.6 s | 21.2 / 20.2 / 25.6 s |
+| Fetches per task | 3.3 | 3.2 |
+| Turns per task | 6.5 | 6.3 |
+| Cost | $4.59 | $4.31 |
+
+Paired by prompt (mean of 3 runs each, on − off, 95% CI):
+
+| Metric | Difference | Prompts faster with prefetch |
+|---|---|---|
+| Stall time | **−1.0 s** (−1.4 to −0.6) | 12 / 12 |
+| Task time | −0.2 s (−2.3 to +1.8) | 7 / 12 |
+
+**Reading the results:**
+- Prefetching reliably removes fetch wait: 1.8× lower mean fetch latency, which matches the 1.8× tool-latency reduction PASTE reports.
+- On these tasks fetch waits are only 5–10% of task time, so the saving does not show in end-to-end time. Model time and its variance dominate. Workloads with more fetches per step or slower sites should benefit more.
+- Prediction on research tasks: hit rate 38%, precision 32%, top-1 37%, top-3 recall 32%. Claude opened more results per search, including deeper ranks, so the model admitted ranks 1–4. Unused prefetches cost 21.5 MB over 39 searches (about 550 KB per search).
+- Replay on the same log: τ = 0.2 raises precision to 35% but cuts recall from 41% to 35%; τ = 0.3 gives 39% precision at 24% recall. The default τ = 0.15 stays a reasonable trade-off.
+- One baseline run finished in 19.8 s by Claude Code's clock, but its process did not exit for 1,072 s, past the harness's 600 s timeout. Wall-clock task time is therefore not used here. The cause is not yet known (see [TODO.md](../TODO.md)).
+
 ## Reproduce
 
 ```bash
 npm ci && npm run build
 npm run bench                              # mechanism, about 1 minute
-node bench/ab.mjs --limit 20 --repeats 1   # real sessions; spends API tokens (about $4 here)
+node bench/ab.mjs --limit 20 --repeats 1   # real sessions, hunch on vs. off; uses your Claude plan
+node bench/ab.mjs --arms hint,on           # search hint on vs. off
+node bench/ab.mjs --style research --arms on,base --limit 12 --repeats 3 --budget 1.5 --timeout 600  # PASTE-style
 node dist/cli.js replay --project .        # model variants on ~/.hunch/events.jsonl
 ```

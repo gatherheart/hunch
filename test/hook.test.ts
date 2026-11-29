@@ -72,3 +72,20 @@ test('process: malformed stdin exits 0 with empty stdout/stderr', () => {
   const r = spawnSync('npx', ['tsx', 'src/hook.ts'], { input: '{not json', encoding: 'utf8' });
   expect(r.status).toBe(0); expect(r.stdout + r.stderr).toBe('');
 }, 30000);
+
+test('server hint becomes additionalContext on stdout', async () => {
+  register();
+  const s = await serveChannel(['s1'], () => ({ hint: '[hunch] Search results #1 (a.com) are being prefetched; web_fetch on them returns faster.' }));
+  const out = await runHook(input(), {});
+  expect(JSON.parse(out!)).toEqual({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: expect.stringContaining('#1 (a.com)') } });
+  await s.close();
+});
+
+test('no hint, bad hint or oversized hint: no stdout', async () => {
+  register();
+  for (const reply of [undefined, { hint: 5 }, { hint: '' }, { hint: 'x'.repeat(2000) }]) {
+    const s = await serveChannel(['s1'], () => reply);
+    expect(await runHook(input(), {})).toBeUndefined();
+    await s.close();
+  }
+});

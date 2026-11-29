@@ -13,6 +13,7 @@ export interface ReplayResult {
   name: string;
   searches: number; // searches with host lists
   skipped: number; // searches without host lists (older logs)
+  hinted: number; // searches skipped because Claude saw a hint
   prefetches: number;
   used: number;
   opens: number; // distinct (search, rank) opens
@@ -35,11 +36,13 @@ export function replay(events: HunchEvent[], v: Variant): ReplayResult {
   const hosts = new Map<string, string[]>();
   const predicted = new Map<string, number[]>();
   const opened = new Map<string, Set<number>>();
-  let skipped = 0, savedMs = 0;
+  let skipped = 0, hinted = 0, savedMs = 0;
 
   for (const e of events) {
     if (e.type === 'search') {
       if (!e.searchId || !Array.isArray(e.hosts)) { skipped++; continue; }
+      // Hinted opens depend on the model that made the hint, so they can't judge another.
+      if (e.hinted) { hinted++; continue; }
       hosts.set(e.searchId, e.hosts);
       // Same order as the scheduler: count the search, then predict.
       p.recordSearch(v.hostLift ? e.hosts : []);
@@ -68,7 +71,7 @@ export function replay(events: HunchEvent[], v: Variant): ReplayResult {
     if (set.size) { withOpens++; if (pred.length && set.has(pred[0])) top1++; }
   }
   return {
-    name: v.name, searches: predicted.size, skipped, prefetches, used, opens,
+    name: v.name, searches: predicted.size, skipped, hinted, prefetches, used, opens,
     precision: prefetches ? used / prefetches : null,
     recall: opens ? used / opens : null,
     top1: withOpens ? top1 / withOpens : null,
@@ -79,13 +82,17 @@ export function replay(events: HunchEvent[], v: Variant): ReplayResult {
 const pct = (v: number | null) => (v === null ? 'n/a' : `${(v * 100).toFixed(0)}%`);
 
 export function formatReplay(rs: ReplayResult[]): string {
+  const notes = (r: ReplayResult) => [
+    r.skipped ? `${r.skipped} older searches have no host list` : '',
+    r.hinted ? `${r.hinted} hinted searches skipped` : '',
+  ].filter(Boolean).join(', ');
   if (!rs.length || rs[0].searches === 0) {
-    const skipped = rs[0]?.skipped ?? 0;
-    return `No replayable searches${skipped ? ` (${skipped} older searches have no host list)` : ''}. Use hunch for a while, then retry.`;
+    const n = rs[0] ? notes(rs[0]) : '';
+    return `No replayable searches${n ? ` (${n})` : ''}. Use hunch for a while, then retry.`;
   }
   const r0 = rs[0];
   const lines = [
-    `${r0.searches} searches, ${r0.opens} opened results${r0.skipped ? `, ${r0.skipped} older searches skipped` : ''}`,
+    `${r0.searches} searches, ${r0.opens} opened results${notes(r0) ? `; ${notes(r0)}` : ''}`,
     '',
     'Variant                    Prefetches  Used  Precision  Recall  Top-1  Saved',
   ];

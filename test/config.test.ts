@@ -29,7 +29,7 @@ test('defaults match spec', () => {
   expect(DEFAULTS).toMatchObject({ enabled: false, tau: 0.15, perSearchBudget: 5,
     coldStartConfidence: 0.3, coldStartRanks: 2, coldStartSearches: 20,
     maxConcurrent: 4, perHostConcurrent: 2, maxBytes: 2 * 1024 * 1024,
-    timeoutMs: 15000, freshnessMs: 600000, defaultMaxChars: 20000, dashboardPort: 7337 });
+    timeoutMs: 15000, freshnessMs: 600000, defaultMaxChars: 20000, dashboardPort: 7337, hint: false, prefetch: true });
 });
 
 test('project tuning overrides global overrides defaults', () => {
