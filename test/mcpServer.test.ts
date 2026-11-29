@@ -63,21 +63,21 @@ test('fetch error → isError', async () => {
   expect((res.content as { text: string }[])[0].text).toBe('Fetch failed: boom');
 });
 test('join trailer', () =>
-  expect(formatFetchOutput(r, 0, 20000, { kind: 'join', savedMs: 1100 }).endsWith('[hunch] joined in-flight prefetch — saved 1.1s')).toBe(true));
+  expect(formatFetchOutput(r, { offset: 0, maxChars: 20000 }, { kind: 'join', savedMs: 1100 }).endsWith('[hunch] joined in-flight prefetch — saved 1.1s')).toBe(true));
 test('truncation note and no trailer on offset > 0', () => {
   const long = { ...r, markdown: 'x'.repeat(30000) };
-  expect(formatFetchOutput(long, 0, 20000)).toContain('[content truncated — call web_fetch with offset=20000 to continue (30000 chars total)]');
-  expect(formatFetchOutput(long, 20000, 20000, { kind: 'hit', savedMs: 1 })).not.toContain('[hunch]');
+  expect(formatFetchOutput(long, { offset: 0, maxChars: 20000 })).toContain('[content truncated — call web_fetch with offset=20000 to continue (30000 chars total)]');
+  expect(formatFetchOutput(long, { offset: 20000, maxChars: 20000 }, { kind: 'hit', savedMs: 1 })).not.toContain('[hunch]');
 });
 test('trailer is last line even when truncated', () => {
-  const out = formatFetchOutput({ ...r, markdown: 'x'.repeat(30000) }, 0, 20000, { kind: 'hit', savedMs: 100 });
+  const out = formatFetchOutput({ ...r, markdown: 'x'.repeat(30000) }, { offset: 0, maxChars: 20000 }, { kind: 'hit', savedMs: 100 });
   expect(out.split('\n').at(-1)).toBe('[hunch] prefetched — saved 0.1s');
 });
 test('status line only when not 200', () => {
-  expect(formatFetchOutput({ ...r, status: 404 }, 0, 20000)).toContain('Status: 404');
-  expect(formatFetchOutput(r, 0, 20000)).not.toContain('Status:');
+  expect(formatFetchOutput({ ...r, status: 404 }, { offset: 0, maxChars: 20000 })).toContain('Status: 404');
+  expect(formatFetchOutput(r, { offset: 0, maxChars: 20000 })).not.toContain('Status:');
 });
 test('marker follows header, then blank line and chunk', () => {
-  expect(formatFetchOutput(r, 0, 20000)).toBe(`URL: https://a.com/\n${MARK}\n\nhello`);
-  expect(formatFetchOutput({ ...r, status: 404 }, 0, 20000)).toBe(`URL: https://a.com/\nStatus: 404\n${MARK}\n\nhello`);
+  expect(formatFetchOutput(r, { offset: 0, maxChars: 20000 })).toBe(`URL: https://a.com/\n${MARK}\n\nhello`);
+  expect(formatFetchOutput({ ...r, status: 404 }, { offset: 0, maxChars: 20000 })).toBe(`URL: https://a.com/\nStatus: 404\n${MARK}\n\nhello`);
 });

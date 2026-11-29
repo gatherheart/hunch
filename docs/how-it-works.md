@@ -18,6 +18,16 @@ Each result ends with a trailer such as `[hunch] prefetched — saved 2.4s` or `
 - **Redirects:** a redirected page is cached under its final URL too.
 - **Conversion:** HTML → Markdown runs in a pool of 2 worker threads, so the server keeps answering while a large page converts. A page that takes over 5 s is cut off and returned as plain text, and the worker is replaced. If workers can't start, conversion runs on the main thread.
 
+## What `web_fetch` returns
+
+The built-in path hands page reads to a web-fetch subagent, so only a short report reaches Claude's context. hunch's `web_fetch` returns page text directly, so it keeps the result small another way:
+
+- With a `query` (or the built-in tool's `prompt` argument), a page longer than `excerptChars` (6,000) returns an outline of its headings with character offsets, plus the sections that best match the query (BM25 keyword scoring; heading words count more, link lists such as tables of contents count less). Long sections are split into parts of about 3,000 characters.
+- Claude can read any part with `offset`, which returns `max_chars` (20,000) from that point, as before.
+- Without a query, or when nothing matches, it returns the first 20,000 characters, as before.
+
+Picking sections takes a few milliseconds, uses no model, and does not change the text, so numbers and quotes stay exact.
+
 ## Prediction
 
 Each search result rank `i` is a pattern, `WebSearch(ok) → web_fetch(result_index(i))`, with its own confidence learned from history.

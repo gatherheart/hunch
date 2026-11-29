@@ -26,6 +26,7 @@ Values merge in this order: defaults, then `~/.hunch/config.json`, then `<projec
 | `timeoutMs` | 15000 | Fetch timeout |
 | `freshnessMs` | 600000 | How long a prefetched page stays usable (10 minutes) |
 | `defaultMaxChars` | 20000 | Characters returned per `web_fetch` call before paging |
+| `excerptChars` | 6000 | With a `query`, pages longer than this return an outline and the matching sections, up to this size |
 | `dashboardPort` | 7337 | Dashboard port |
 | `hint` | false | After each search, tell Claude which results are being prefetched (see [How it works](how-it-works.md#hint)) |
 
