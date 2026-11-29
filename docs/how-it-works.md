@@ -85,5 +85,9 @@ Events are logged to `~/.hunch/events.jsonl` (rotated at 10 MB). Search events a
 
 - The built-in WebSearch result format is undocumented and may change. If parsing fails, hunch just doesn't prefetch; `web_fetch` still works.
 - PDFs are unsupported.
+- Query excerpts pick sections by keywords. If a page words the answer differently from the query, the right section may be missed; Claude can still read any part with the outline offsets.
+- hunch relies on Claude choosing `web_fetch` over the built-in web-fetch subagent. The subagent's description tells the model to prefer a direct fetch tool, and benchmarks chose `web_fetch` every time, but this is not enforced. With WebFetch denied, a read through the subagent would fail.
+- Page text goes into the main conversation; the built-in subagent returns only a short report. Excerpts keep this small, but sessions that read many pages still accumulate more context than the built-in path.
+- The new log fields (queries, result titles, linking pages) are not used by the prediction model yet.
 - Restart Claude Code after enable or disable (live tool-list refresh is unverified).
 - `disable` removes the `WebFetch` deny rule hunch added, even if you later add the same rule yourself.
