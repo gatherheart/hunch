@@ -1,0 +1,22 @@
+[
+  { "q": "In RFC 9110, which status code is 'Content Too Large', and what was the same code called in RFC 7231?", "facts": [["\\b413\\b"], ["payload too large"]] },
+  { "q": "What are the default values of max_connections and shared_buffers in PostgreSQL 17?", "facts": [["\\b100\\b"], ["128\\s*MB"]] },
+  { "q": "What is the default NodePort range in Kubernetes, and what is the default maximum number of Pods per node for the kubelet?", "facts": [["\\b30000\\b"], ["\\b32767\\b"], ["\\b110\\b"]] },
+  { "q": "What is the default terminationGracePeriodSeconds for a Kubernetes Pod?", "facts": [["\\b30\\s*(s\\b|sec)"]] },
+  { "q": "What is the maximum size of a single item in Amazon DynamoDB?", "facts": [["400\\s*KB"]] },
+  { "q": "What is the maximum timeout of an AWS Lambda function, in seconds?", "facts": [["\\b900\\b"]] },
+  { "q": "Which Python version added the match statement, and what is the number of the PEP that specifies it?", "facts": [["3\\.10\\b"], ["PEP\\s*634\\b"]] },
+  { "q": "Which PEP proposed making the GIL optional in CPython, and in which Python version did the free-threaded build first ship as experimental?", "facts": [["PEP\\s*703\\b"], ["3\\.13\\b"]] },
+  { "q": "Which Rust version stabilized the 2024 edition?", "facts": [["1\\.85\\b"]] },
+  { "q": "Which RFC defines HTTP/2 today, and which earlier RFC did it obsolete?", "facts": [["\\b9113\\b"], ["\\b7540\\b"]] },
+  { "q": "What is the default initial flow-control window size in HTTP/2, in octets?", "facts": [["\\b65535\\b"]] },
+  { "q": "What was the maximum DNS message size over UDP in RFC 1035, and what EDNS buffer size did DNS Flag Day 2020 recommend?", "facts": [["\\b512\\b"], ["\\b1232\\b"]] },
+  { "q": "What is the default local (ephemeral) port range on Linux, given by net.ipv4.ip_local_port_range?", "facts": [["\\b32768\\b"], ["\\b60999\\b"]] },
+  { "q": "What is the default subnet of Docker's default bridge network (docker0)?", "facts": [["172\\.17\\.0\\.0/16"]] },
+  { "q": "What is nginx's default value for client_max_body_size, and which status code does nginx return when a request body exceeds it?", "facts": [["\\b1\\s*(m\\b|mb|megabyte)"], ["\\b413\\b"]] },
+  { "q": "What is the default value of max_allowed_packet in MySQL 8.0, in bytes?", "facts": [["\\b67108864\\b"]] },
+  { "q": "What is the default GOGC value in Go, and what does GOGC=off do?", "facts": [["\\b100\\b"], ["disabl", "turns?\\b.{0,40}\\boff\\b", "never runs?", "no (automatic )?(gc|garbage)"]] },
+  { "q": "Which ECMAScript edition added Array.prototype.at and top-level await?", "facts": [["(ES|ECMAScript\\s*)2022", "\\b2022\\b"]] },
+  { "q": "What is the maximum execution time of a single job on GitHub-hosted runners in GitHub Actions?", "facts": [["\\b6\\s*hours?\\b", "\\b360\\s*min"]] },
+  { "q": "What is the RFC number of TLS 1.3, and what is the RFC number of QUIC version 1's transport?", "facts": [["\\b8446\\b"], ["\\b9000\\b"]] }
+]
