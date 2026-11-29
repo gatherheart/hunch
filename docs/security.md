@@ -22,7 +22,7 @@
 ## Privacy
 
 - Prefetches reveal your IP address and search topic to result sites Claude may never open.
-- The event log in `~/.hunch` stores URLs you searched and opened. It stays on your machine, in a directory hunch creates readable only by you.
+- The event log in `~/.hunch` stores URLs you searched and opened, your search queries and result titles, and for pages opened from a link, the page that linked to them and the link text. It stays on your machine, in a directory hunch creates readable only by you.
 
 ## Dashboard
 

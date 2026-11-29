@@ -77,8 +77,9 @@ The hint can raise the hit rate, because Claude may prefer prefetched pages. Tha
 | Prefetch precision | `used / (used + wasted)`: share of finished prefetches Claude actually opened |
 | Top-1 hit rate | Share of searches where the most likely predicted rank was opened |
 | Top-3 recall | Share of opened ranks that were among the top 3 predictions |
+| Reads not from a search | `web_fetch` calls for URLs that were not in a recent search; "linked" counts those found as links on a page Claude read earlier in the session |
 
-Events are logged to `~/.hunch/events.jsonl` (rotated at 10 MB).
+Events are logged to `~/.hunch/events.jsonl` (rotated at 10 MB). Search events also keep the query and result titles, and reads from a link keep the linking page and link text (`linkedFrom`, `anchor`). These fields are recorded for future models, such as scoring results by content or prefetching linked pages; the current model does not use them.
 
 ## Known limits
 

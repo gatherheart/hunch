@@ -63,3 +63,12 @@ test('hinted searches are counted and flagged', () => {
   expect(formatStats(null, s, [])).toContain('hint shown in 1 of 2 searches');
   expect(formatStats(null, computeStats([ev('search')]), [])).not.toContain('hint shown');
 });
+
+test('reads not from a search and linked follow-ups', () => {
+  const s = computeStats([
+    ev('miss', { rank: 1, searchId: 'x' }), ev('miss', { rank: null }), ev('hit', { rank: null, linkedFrom: 'https://a.com/' }),
+  ]);
+  expect(s).toMatchObject({ offSearch: 2, linked: 1 });
+  expect(formatStats(null, s, [])).toContain('reads not from a search: 2   linked from a page read earlier: 1');
+  expect(formatStats(null, computeStats([ev('miss', { rank: 1 })]), [])).not.toContain('not from a search');
+});
