@@ -41,6 +41,11 @@ interface SearchRec {
 interface Queued { key: string; url: string; host: string; rank: number; searchId: string; utility: number }
 
 const MAX_SEARCHES = 50;
+const MAX_QUERY = 200;
+const MAX_LINKS = 5000;
+const MAX_LINKS_PER_PAGE = 300;
+const MAX_ANCHOR = 120;
+const LINK = /\[([^\]\n]{0,300})\]\((https?:\/\/[^)\s]+)\)/g;
 
 function hostOf(url: string): string {
   try { return new URL(url).hostname; } catch { return ''; }
@@ -61,6 +66,7 @@ export class Scheduler {
   private readonly entries = new Map<string, Entry>();
   private readonly searches: SearchRec[] = [];
   private readonly opened = new Set<string>();
+  private readonly links = new Map<string, { from: string; anchor: string }>();
   private readonly running = new Set<Entry>(); // running speculative fetches
   private readonly queue: Queued[] = [];
   private closed = false;
@@ -98,7 +104,11 @@ export class Scheduler {
     const preds = this.predictor.predict(msg.urls);
     // Logged in likelihood order; utility only orders the queue.
     const likely = [...preds].sort((a, b) => b.confidence - a.confidence || a.rank - b.rank);
-    this.emit({ type: 'search', searchId, predicted: likely.map(p => p.rank), hosts, ...(o.hinted && likely.length ? { hinted: true } : {}) });
+    this.emit({
+      type: 'search', searchId, predicted: likely.map(p => p.rank), hosts,
+      query: (msg.query ?? '').slice(0, MAX_QUERY), ...(msg.titles ? { titles: msg.titles.slice(0, msg.urls.length) } : {}),
+      ...(o.hinted && likely.length ? { hinted: true } : {}),
+    });
 
     // prefetch off (A/B baseline): predictions are logged, nothing is fetched.
     const fetchable = this.cfg.prefetch ? preds : [];
@@ -330,8 +340,28 @@ export class Scheduler {
   }
 
   private finish(type: 'hit' | 'join' | 'miss', o: Outcome, searchId: string | undefined, url: string, host: string): Outcome {
-    this.emit({ type, searchId, url: normalizeUrl(url) ?? url, host, rank: o.rank, ms: o.result.ms, savedMs: o.savedMs });
+    const key = normalizeUrl(url) ?? url;
+    // Not from a search: was it linked from a page Claude read earlier?
+    const via = o.rank === null ? this.links.get(key) : undefined;
+    this.emit({
+      type, searchId, url: key, host, rank: o.rank, ms: o.result.ms, savedMs: o.savedMs,
+      ...(via ? { linkedFrom: via.from, anchor: via.anchor } : {}),
+    });
+    this.rememberLinks(key, o.result.markdown);
     return o;
+  }
+
+  // Links on pages Claude read, oldest dropped first.
+  private rememberLinks(from: string, markdown: string | undefined): void {
+    if (!markdown) return;
+    let n = 0;
+    for (const m of markdown.matchAll(LINK)) {
+      if (++n > MAX_LINKS_PER_PAGE) break;
+      const to = normalizeUrl(m[2]);
+      if (to === null || to === from || this.links.has(to)) continue;
+      this.links.set(to, { from, anchor: m[1].replace(/\s+/g, ' ').trim().slice(0, MAX_ANCHOR) });
+      if (this.links.size > MAX_LINKS) this.links.delete(this.links.keys().next().value!);
+    }
   }
 
   peek(url: string): FetchResult | null {

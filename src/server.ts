@@ -18,7 +18,8 @@ function isSearchMessage(m: unknown): m is SearchMessage {
   if (!m || typeof m !== 'object') return false;
   const o = m as Record<string, unknown>;
   return o.type === 'search' && typeof o.sessionId === 'string'
-    && Array.isArray(o.urls) && o.urls.length <= 50 && o.urls.every(u => typeof u === 'string');
+    && Array.isArray(o.urls) && o.urls.length <= 50 && o.urls.every(u => typeof u === 'string')
+    && (o.titles === undefined || (Array.isArray(o.titles) && o.titles.length <= 50 && o.titles.every(t => typeof t === 'string' && t.length <= 300)));
 }
 
 // Log and keep running.

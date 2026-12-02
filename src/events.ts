@@ -8,6 +8,8 @@ export interface HunchEvent {
   t: number; type: EventType; session: string; searchId?: string; url?: string;
   host?: string; rank?: number | null; ms?: number; bytes?: number; savedMs?: number; status?: number; predicted?: number[];
   hosts?: string[]; hinted?: boolean;
+  // Search text and result titles; for reads not from a search, the earlier page that linked here.
+  query?: string; titles?: string[]; linkedFrom?: string; anchor?: string;
 }
 
 export class EventLog {

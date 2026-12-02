@@ -7,7 +7,7 @@ export interface HunchConfig {
   coldStartConfidence: number; coldStartRanks: number; coldStartSearches: number;
   maxConcurrent: number; perHostConcurrent: number;
   maxBytes: number; timeoutMs: number; freshnessMs: number;
-  defaultMaxChars: number; dashboardPort: number;
+  defaultMaxChars: number; excerptChars: number; dashboardPort: number;
   hint: boolean; prefetch: boolean;
 }
 
@@ -16,7 +16,7 @@ export const DEFAULTS: HunchConfig = {
   coldStartConfidence: 0.3, coldStartRanks: 2, coldStartSearches: 20,
   maxConcurrent: 4, perHostConcurrent: 2,
   maxBytes: 2 * 1024 * 1024, timeoutMs: 15000, freshnessMs: 600000,
-  defaultMaxChars: 20000, dashboardPort: 7337,
+  defaultMaxChars: 20000, excerptChars: 6000, dashboardPort: 7337,
   hint: false, prefetch: true,
 };
 

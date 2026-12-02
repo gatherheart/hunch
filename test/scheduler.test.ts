@@ -335,3 +335,24 @@ test('prefetch off: predictions are logged, nothing is fetched, misses still wor
   expect(calls).toHaveLength(1);
   expect(events.some(e => e.type === 'miss')).toBe(false);
 });
+
+test('search event logs the query and titles', () => {
+  s.onSearch({ ...msg(A4.slice(0, 2)), query: 'pg default', titles: ['A', 'B'] });
+  expect(events.find(e => e.type === 'search')).toMatchObject({ query: 'pg default', titles: ['A', 'B'] });
+});
+
+test('a read not from a search logs the page that linked to it', async () => {
+  s.onSearch(msg(A4.slice(0, 1)));
+  finish('https://a.com/', { markdown: 'See [the official docs](https://docs.x.org/guide?a=1) and [b](https://b.com/).' });
+  await flush();
+  await s.fetchForClaude('https://a.com/');
+  const p = s.fetchForClaude('https://docs.x.org/guide?a=1');
+  finish('https://docs.x.org/guide?a=1');
+  await p;
+  const e = events.find(e => e.type === 'miss' && e.url?.startsWith('https://docs.x.org'))!;
+  expect(e).toMatchObject({ rank: null, linkedFrom: 'https://a.com/', anchor: 'the official docs' });
+  // Unrelated reads carry no link fields.
+  const q = s.fetchForClaude('https://z.com/');
+  finish('https://z.com/');
+  expect((await q, events.find(e => e.url === 'https://z.com/'))).not.toHaveProperty('linkedFrom');
+});

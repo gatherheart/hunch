@@ -6,7 +6,6 @@ import { EventLog } from './events.js';
 import { computeStats, formatStats, rankTable } from './stats.js';
 import { defaultVariants, formatReplay, replay } from './replay.js';
 
-const RULE = 'WebFetch';
 const RESTART = 'Restart Claude Code for this to take effect.';
 
 type Json = Record<string, any>;
@@ -44,51 +43,11 @@ function denyList(settings: Json, file: string): { perms: Json; deny: unknown[] 
   return { perms: p, deny: p.deny };
 }
 
-export function enable(projectDir: string): string {
-  const hunchFile = join(projectDir, '.hunch.json');
-  const settingsFile = join(projectDir, '.claude', 'settings.local.json');
-  const regFile = projectsFile();
-  const hunch = readObj(hunchFile);
-  const settings = readObj(settingsFile);
-  const reg = readObj(regFile);
-  const { perms, deny: existing } = denyList(settings, settingsFile);
-
-  const deny = existing ? [...existing] : [];
-  const added = !deny.includes(RULE);
-  if (added) deny.push(RULE);
-
-  // Legacy key; opt-in now lives in projects.json.
-  let dirty = 'enabled' in hunch;
-  delete hunch.enabled;
-  if (added) {
-    const managed: unknown[] = Array.isArray(hunch.managedDenyRules) ? hunch.managedDenyRules : [];
-    if (!managed.includes(RULE)) managed.push(RULE);
-    hunch.managedDenyRules = managed;
-    if (!existing) hunch.createdDeny = true;
-    dirty = true;
-  }
-  // Track the rule first so a failure never leaves it untracked; register last.
-  if (dirty) writeObj(hunchFile, hunch);
-  if (added) writeObj(settingsFile, { ...settings, permissions: { ...perms, deny } });
-  writeObj(regFile, { ...reg, [projectKey(projectDir)]: true });
-  return `hunch enabled for this project. The built-in WebFetch tool is denied so web_fetch is used instead.\n${RESTART}`;
-}
-
-export function disable(projectDir: string): string {
-  const hunchFile = join(projectDir, '.hunch.json');
-  const settingsFile = join(projectDir, '.claude', 'settings.local.json');
-  const regFile = projectsFile();
-  const hunch = readObj(hunchFile);
-  const reg = readObj(regFile);
+// Removes deny rules that older hunch versions added (WebFetch); never a user's own.
+function dropManagedRules(projectDir: string, hunch: Json): boolean {
   const managed: unknown[] = Array.isArray(hunch.managedDenyRules) ? hunch.managedDenyRules : [];
-
-  // Unregister first so a later failure still leaves hunch off.
-  const key = projectKey(projectDir);
-  if (key in reg) {
-    delete reg[key];
-    writeObj(regFile, reg);
-  }
   if (managed.length) {
+    const settingsFile = join(projectDir, '.claude', 'settings.local.json');
     const settings = readObj(settingsFile);
     const { perms, deny } = denyList(settings, settingsFile);
     if (deny) {
@@ -100,8 +59,33 @@ export function disable(projectDir: string): string {
   }
   const had = ['managedDenyRules', 'createdDeny', 'enabled'].filter(k => k in hunch);
   for (const k of had) delete hunch[k];
-  if (had.length) writeObj(hunchFile, hunch);
-  return `hunch disabled for this project. Managed deny rules were removed.\n${RESTART}`;
+  return had.length > 0;
+}
+
+// hunch only steers Claude toward web_fetch; it never blocks the built-in tools.
+export function enable(projectDir: string): string {
+  const hunchFile = join(projectDir, '.hunch.json');
+  const regFile = projectsFile();
+  const hunch = readObj(hunchFile);
+  const reg = readObj(regFile);
+  if (dropManagedRules(projectDir, hunch)) writeObj(hunchFile, hunch);
+  writeObj(regFile, { ...reg, [projectKey(projectDir)]: true });
+  return `hunch enabled for this project. Claude is pointed to web_fetch for reading pages; the built-in tools stay available.\n${RESTART}`;
+}
+
+export function disable(projectDir: string): string {
+  const hunchFile = join(projectDir, '.hunch.json');
+  const regFile = projectsFile();
+  const hunch = readObj(hunchFile);
+  const reg = readObj(regFile);
+  // Unregister first so a later failure still leaves hunch off.
+  const key = projectKey(projectDir);
+  if (key in reg) {
+    delete reg[key];
+    writeObj(regFile, reg);
+  }
+  if (dropManagedRules(projectDir, hunch)) writeObj(hunchFile, hunch);
+  return `hunch disabled for this project.\n${RESTART}`;
 }
 
 function stats(projectDir: string): string {
