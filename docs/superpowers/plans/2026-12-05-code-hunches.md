@@ -619,10 +619,10 @@ git commit -m "feat(hunches): offline replay over past transcripts"
 
 ### Task 8a: Replay gate (checkpoint, no code)
 
-**Depends on** the evaluation project (`<hunch-eval>`, planned separately) having a frozen corpus `corpora/geth-v1` (pinned go-ethereum commit, fixed prompts, transcripts with paths written as `<ROOT>`). Past sessions in `~/.claude/projects` are mostly Kotlin/Java repos, and the first version detects definitions only in TS/JS, Python, and Go, so they can't judge the patterns.
+**Depends on** the evaluation project (`<hunch-eval>`, planned separately) having a frozen corpus `corpora/prom-v1` (pinned prometheus commit, fixed prompts, transcripts with paths written as `<ROOT>`). Past sessions in `~/.claude/projects` are mostly Kotlin/Java repos, and the first version detects definitions only in TS/JS, Python, and Go, so they can't judge the patterns.
 
-- [ ] **Step 1:** If the corpus isn't there yet, stop and tell the user. Otherwise check out go-ethereum at the commit in `corpora/geth-v1/manifest.json` into a scratch directory.
-- [ ] **Step 2:** Run `npm run build && node dist/cli.js replay-hunches --transcripts <hunch-eval>/corpora/geth-v1/transcripts --root <checkout>`.
+- [ ] **Step 1:** If the corpus isn't there yet, stop and tell the user. Otherwise check out prometheus at the commit in `corpora/prom-v1/manifest.json` into a scratch directory.
+- [ ] **Step 2:** Run `npm run build && node dist/cli.js replay-hunches --transcripts <hunch-eval>/corpora/prom-v1/transcripts --root <checkout>`.
 - [ ] **Step 3:** Record the table, the hunch commit, and the corpus version in the ledger.
 - [ ] **Step 4: Gate (D7.1).** Report one of three results: clear pass (a pattern ≥ 0.30 with at least 30 hunches), clear fail (no pattern ≥ 0.30), or unclear (≥ 0.30 only with fewer than 30 hunches). On a fail or an unclear result, **stop and report to the user**. Do not start Task 9: the spec requires fixing patterns and signals first, and that is the user's call.
 
